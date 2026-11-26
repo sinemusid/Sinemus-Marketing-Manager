@@ -11,8 +11,10 @@ import {
 } from 'recharts';
 import {
   Download,
+  Edit3,
   ExternalLink,
   Megaphone,
+  Plus,
   Search,
   Sparkles,
   Users2,
@@ -21,6 +23,7 @@ import type {
   ContentAccount,
   ContentCampaign,
   ContentFormat,
+  ContentPost,
   DashboardPayload,
 } from '../../types/dashboard';
 import {
@@ -41,6 +44,8 @@ import { EmptyState, Panel, SectionHeader, StatusBadge } from '../ui/Primitives'
 
 interface ContentModuleProps {
   data: DashboardPayload;
+  editMode: boolean;
+  onOpenUpsertContent: (post: ContentPost | null) => void;
 }
 
 const FORMAT_OPTIONS: Array<'ALL' | ContentFormat> = ['ALL', 'REELS', 'CAROUSEL', 'FEED'];
@@ -59,7 +64,11 @@ const CAMPAIGN_OPTIONS: Array<'ALL' | ContentCampaign> = [
   'MOTION COMIC SERIES',
 ];
 
-export function ContentModule({ data }: ContentModuleProps) {
+export function ContentModule({
+  data,
+  editMode,
+  onOpenUpsertContent,
+}: ContentModuleProps) {
   const { contentInsights } = data;
   const [subTab, setSubTab] = useState<'instagram' | 'directory'>('instagram');
   const [filter, setFilter] = useState<ContentFilterState>({
@@ -177,14 +186,24 @@ export function ContentModule({ data }: ContentModuleProps) {
         </div>
 
         {subTab === 'instagram' && (
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
-          >
-            <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>Export CSV Konten</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenUpsertContent(null)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>Input / Update Konten</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Export CSV Konten</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -538,7 +557,7 @@ export function ContentModule({ data }: ContentModuleProps) {
                       <th className="px-3 py-2.5 font-medium text-right whitespace-nowrap">Follow</th>
                       <th className="px-3 py-2.5 font-medium min-w-[190px]">Finding</th>
                       <th className="px-3 py-2.5 font-medium min-w-[190px]">Evaluation</th>
-                      <th className="px-3 py-2.5 font-medium text-center whitespace-nowrap">Link</th>
+                      <th className="px-3 py-2.5 font-medium text-center whitespace-nowrap">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0] bg-white align-top">
@@ -593,15 +612,29 @@ export function ContentModule({ data }: ContentModuleProps) {
                           {post.evaluation}
                         </td>
                         <td className="px-3 py-3 text-center">
-                          <a
-                            href={post.postUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={`Buka postingan Instagram ${post.title}`}
-                            className="inline-flex items-center justify-center rounded-md border border-[#E2E8F0] p-1.5 text-[#475569] hover:border-[#2563EB] hover:text-[#2563EB]"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          </a>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onOpenUpsertContent(post)}
+                              aria-label={`Edit metrik konten ${post.title}`}
+                              className={`inline-flex items-center justify-center rounded-md border p-1.5 transition-colors ${
+                                editMode
+                                  ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE]'
+                                  : 'border-[#E2E8F0] text-[#475569] hover:border-[#2563EB] hover:text-[#2563EB]'
+                              }`}
+                            >
+                              <Edit3 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </button>
+                            <a
+                              href={post.postUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`Buka postingan Instagram ${post.title}`}
+                              className="inline-flex items-center justify-center rounded-md border border-[#E2E8F0] p-1.5 text-[#475569] hover:border-[#2563EB] hover:text-[#2563EB]"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            </a>
+                          </div>
                         </td>
                       </tr>
                     ))}

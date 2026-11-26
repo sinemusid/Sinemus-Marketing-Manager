@@ -18,9 +18,16 @@ import {
   CheckCircle2,
   Gauge,
   Layers,
+  Pencil,
+  SlidersHorizontal,
   Target,
 } from 'lucide-react';
-import type { DashboardPayload, ModuleId } from '../../types/dashboard';
+import type {
+  AiPriorityFinding,
+  DashboardPayload,
+  ModuleId,
+  QuantitativeDataAction,
+} from '../../types/dashboard';
 import {
   computeGrandLaunchMetrics,
   computeHDayMetrics,
@@ -33,15 +40,42 @@ import {
   formatPercent,
   formatRupiah,
 } from '../../utils/formatters';
+import { formatShortEventDate } from '../../utils/localEdits';
+import { AiInsightsPanel } from '../ui/AiInsightsPanel';
 import { Panel, ProgressBar, SectionHeader, StatusBadge } from '../ui/Primitives';
 
 interface OverviewModuleProps {
   data: DashboardPayload;
+  editMode: boolean;
   onNavigate: (module: ModuleId) => void;
+  onOpenEditConfig: () => void;
+  quantitativeActions: QuantitativeDataAction[];
+  aiFindings: AiPriorityFinding[];
+  aiSource: 'gemini' | 'rule-based';
+  isAnalyzingAi: boolean;
+  aiLastAnalyzedNote: string | null;
+  completedAiMap: Record<string, boolean>;
+  onToggleAiDone: (id: string) => void;
+  onReanalyzeAi: () => void;
 }
 
-export function OverviewModule({ data, onNavigate }: OverviewModuleProps) {
+export function OverviewModule({
+  data,
+  editMode,
+  onNavigate,
+  onOpenEditConfig,
+  quantitativeActions,
+  aiFindings,
+  aiSource,
+  isAnalyzingAi,
+  aiLastAnalyzedNote,
+  completedAiMap,
+  onToggleAiDone,
+  onReanalyzeAi,
+}: OverviewModuleProps) {
   const { preLaunch, postLaunch, participantInsights } = data;
+  const preLaunchDateLabel = formatShortEventDate(preLaunch.preLaunchEventIso, '11 Des 2026');
+  const grandLaunchDateLabel = formatShortEventDate(preLaunch.grandLaunchEventIso, '27 Des 2026');
   const scenarios = computePreLaunchScenarios(preLaunch);
   const hDay = computeHDayMetrics(preLaunch.hDayEvaluation);
   const grandLaunch = computeGrandLaunchMetrics(
@@ -94,12 +128,46 @@ export function OverviewModule({ data, onNavigate }: OverviewModuleProps) {
 
   return (
     <div className="space-y-6">
+      {/* Inline Mode Edit Action Strip */}
+      {editMode && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2.5 text-xs text-[#1E3A8A]">
+          <div className="flex items-center gap-2">
+            <Pencil className="h-3.5 w-3.5 text-[#2563EB] shrink-0" strokeWidth={2} />
+            <span>
+              <strong className="font-semibold">Mode Edit Aktif</strong> — Ubah target kampanye,
+              tanggal launching, atau harga pre-sale untuk menghitung ulang seluruh proyeksi secara
+              real-time.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenEditConfig}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1D4ED8] whitespace-nowrap"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <span>Edit Target & Parameter</span>
+          </button>
+        </div>
+      )}
+
       {/* Row 1: 5 Core KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {/* KPI 1: Pendaftar Pre-Launch */}
         <Panel className="p-4 flex flex-col justify-between">
           <div>
-            <p className="text-xs font-medium text-[#64748B]">Pendaftar Pre-Launch</p>
+            <div className="flex items-center justify-between gap-1">
+              <p className="text-xs font-medium text-[#64748B]">Pendaftar Pre-Launch</p>
+              {editMode && (
+                <button
+                  type="button"
+                  onClick={onOpenEditConfig}
+                  aria-label="Edit Target Pendaftar Pre-Launch"
+                  className="rounded p-1 text-[#2563EB] hover:bg-[#EFF6FF]"
+                >
+                  <Pencil className="h-3 w-3" strokeWidth={2} />
+                </button>
+              )}
+            </div>
             <div className="mt-2 flex items-baseline gap-1.5">
               <span className="text-2xl font-bold tracking-tight text-[#0F172A] tabular-nums">
                 {formatNumber(preLaunch.actuals.registrants)}
@@ -191,7 +259,7 @@ export function OverviewModule({ data, onNavigate }: OverviewModuleProps) {
             />
             <div className="flex items-center justify-between text-[11px] text-[#64748B] tabular-nums">
               <span>Progres {formatPercent(grandLaunch.progressTo500Pct, 1)}</span>
-              <span>27 Des 2026</span>
+              <span>{grandLaunchDateLabel}</span>
             </div>
           </div>
         </Panel>
@@ -465,17 +533,39 @@ export function OverviewModule({ data, onNavigate }: OverviewModuleProps) {
         </Panel>
       </div>
 
-      {/* Row 4: Quick Pacing Summary */}
+      {/* Row 4: Temuan AI & Rencana Aksi Prioritas */}
+      <AiInsightsPanel
+        quantitativeActions={quantitativeActions}
+        findings={aiFindings}
+        source={aiSource}
+        isAnalyzing={isAnalyzingAi}
+        lastAnalyzedNote={aiLastAnalyzedNote}
+        completedMap={completedAiMap}
+        onToggleDone={onToggleAiDone}
+        onReanalyze={onReanalyzeAi}
+      />
+
+      {/* Row 5: Quick Pacing Summary */}
       <Panel>
         <SectionHeader
-          title="Ringkasan Pacing Cepat Menuju Pre-Launching (11 Des 2026)"
+          title={`Ringkasan Pacing Cepat Menuju Pre-Launching (${preLaunchDateLabel})`}
           subtitle="Kecepatan pendaftaran aktual dibandingkan kebutuhan run-rate harian dan kuota produksi konten IG CTA"
+          action={
+            <button
+              type="button"
+              onClick={onOpenEditConfig}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#2563EB]" strokeWidth={1.75} />
+              <span>Edit Target & Parameter</span>
+            </button>
+          }
         />
         <div className="grid grid-cols-1 divide-y divide-[#E2E8F0] md:grid-cols-4 md:divide-x md:divide-y-0">
           <div className="p-5">
             <div className="flex items-center gap-2 text-xs font-medium text-[#64748B]">
               <CalendarDays className="h-4 w-4 text-[#2563EB]" strokeWidth={1.75} />
-              <span>Sisa Hari Menuju 11 Des</span>
+              <span>Sisa Hari Menuju {preLaunchDateLabel}</span>
             </div>
             <p className="mt-2 text-2xl font-bold text-[#0F172A] tabular-nums">
               {preLaunch.pacingAndDiagnosis.daysRemaining} Hari
@@ -512,7 +602,7 @@ export function OverviewModule({ data, onNavigate }: OverviewModuleProps) {
           <div className="p-5">
             <div className="flex items-center gap-2 text-xs font-medium text-[#64748B]">
               <Target className="h-4 w-4 text-[#2563EB]" strokeWidth={1.75} />
-              <span>Sisa Konten (Skenario A: RTR 0,10%)</span>
+              <span>Sisa Konten (Skenario A: RTR {formatPercent(preLaunch.targets.rtrPct, 2)})</span>
             </div>
             <p className="mt-2 text-2xl font-bold text-[#0F172A] tabular-nums">
               +{formatNumber(scenarios.scenarioA.remainingContents)} Konten

@@ -191,6 +191,9 @@ export async function pingAppsScriptApi(
 }
 
 export type PostActionName =
+  | 'update_config'
+  | 'update_actual'
+  | 'upsert_content'
   | 'updatePreLaunchActuals'
   | 'updateGrandLaunchActuals'
   | 'updateChapterRow';
@@ -249,3 +252,37 @@ export async function postAppsScriptUpdate(
     };
   }
 }
+
+export interface ServerAiInsightsResponse {
+  ok: boolean;
+  source?: 'gemini';
+  generatedAt?: string;
+  findings?: unknown[];
+  reason?: 'missing_api_key' | 'api_error' | 'invalid_request';
+  error?: string;
+}
+
+export async function requestServerAiInsights(
+  summary: Record<string, unknown>
+): Promise<ServerAiInsightsResponse> {
+  try {
+    const res = await fetch('/api/ai-insights', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ summary }),
+    });
+    const text = await res.text();
+    if (!text) {
+      return { ok: false, reason: 'api_error', error: `Respons kosong (HTTP ${res.status})` };
+    }
+    const parsed = JSON.parse(text) as ServerAiInsightsResponse;
+    return parsed;
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'api_error',
+      error: err instanceof Error ? err.message : 'Tidak dapat menghubungi endpoint AI.',
+    };
+  }
+}
+

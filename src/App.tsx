@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarClock, Info, X } from 'lucide-react';
 import {
   APPS_SCRIPT_URL,
   fetchLiveDashboardData,
   loadApiSettings,
   postAppsScriptUpdate,
+  requestServerAiInsights,
   saveApiSettings,
 } from './config/api';
 import {
@@ -16,17 +17,44 @@ import {
 } from './config/products';
 import { MOCK_KOMIK_KHOAS_DATA } from './data/mockData';
 import type {
+  AiPriorityFinding,
   ApiSettings,
+  CampaignConfigUpdatePayload,
   ChapterRow,
   ConnectionStatus,
+  ContentPost,
   DashboardPayload,
+  LocalEditsStore,
   ModuleId,
   ProductConfig,
+  WeeklyFunnelRow,
 } from './types/dashboard';
 import { getNearestCountdown } from './utils/analytics';
+import {
+  buildLiveDataSummaryForAi,
+  generateQuantitativeDataActions,
+  generateRuleBasedFindings,
+  loadCompletedFindingIds,
+  normalizeGeminiFindings,
+  saveCompletedFindingIds,
+} from './utils/aiInsights';
 import { formatTimeWib } from './utils/formatters';
+import {
+  applyAllLocalEdits,
+  buildDynamicMilestones,
+  extractCampaignConfig,
+  loadLocalEdits,
+  saveLocalEdits,
+  summarizeConfigChanges,
+} from './utils/localEdits';
 import { NAV_ITEMS, Sidebar } from './components/layout/Sidebar';
 import { TopBar } from './components/layout/TopBar';
+import {
+  EditCampaignConfigModal,
+  EditWeeklyRowModal,
+  PinVerifyModal,
+  UpsertContentModal,
+} from './components/modals/EditModals';
 import { OverviewModule } from './components/modules/OverviewModule';
 import { PreLaunchModule } from './components/modules/PreLaunchModule';
 import { SalesModule } from './components/modules/SalesModule';
@@ -60,14 +88,69 @@ export default function App() {
     loadApiSettings(activeProduct.id)
   );
 
-  const [dashboardData, setDashboardData] = useState<DashboardPayload>(() =>
+  const [baseDashboardData, setBaseDashboardData] = useState<DashboardPayload>(() =>
     createInitialPayloadForProduct(activeProduct)
   );
+  const [localEdits, setLocalEdits] = useState<LocalEditsStore>(() =>
+    loadLocalEdits(activeProduct.id)
+  );
+
+  const dashboardData = useMemo(
+    () => applyAllLocalEdits(baseDashboardData, localEdits),
+    [baseDashboardData, localEdits]
+  );
+
+  const dynamicMilestones = useMemo(
+    () =>
+      buildDynamicMilestones(
+        activeProduct.milestones,
+        dashboardData.preLaunch.preLaunchEventIso,
+        dashboardData.preLaunch.grandLaunchEventIso
+      ),
+    [
+      activeProduct.milestones,
+      dashboardData.preLaunch.preLaunchEventIso,
+      dashboardData.preLaunch.grandLaunchEventIso,
+    ]
+  );
+
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [demoBannerDismissed, setDemoBannerDismissed] = useState(false);
   const [contactsUnlocked, setContactsUnlocked] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  // Inline Edit Mode + Modals State
+  const [editMode, setEditMode] = useState(false);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const pendingEditActionRef = useRef<(() => void) | null>(null);
+  const [configModalOpen, setConfigModalOpen] = useState(false);
+  const [weeklyModalState, setWeeklyModalState] = useState<{ open: boolean; weekCode?: string }>({
+    open: false,
+  });
+  const [contentModalState, setContentModalState] = useState<{
+    open: boolean;
+    post: ContentPost | null;
+  }>({ open: false, post: null });
+
+  // AI Findings & Action Checklist State
+  const [geminiFindings, setGeminiFindings] = useState<AiPriorityFinding[] | null>(null);
+  const [isAnalyzingAi, setIsAnalyzingAi] = useState(false);
+  const [aiLastAnalyzedNote, setAiLastAnalyzedNote] = useState<string | null>(null);
+  const [completedAiMap, setCompletedAiMap] = useState<Record<string, boolean>>(() =>
+    loadCompletedFindingIds(activeProduct.id)
+  );
+
+  const quantitativeActions = useMemo(
+    () => generateQuantitativeDataActions(dashboardData),
+    [dashboardData]
+  );
+  const ruleBasedFindings = useMemo(
+    () => generateRuleBasedFindings(dashboardData),
+    [dashboardData]
+  );
+  const activeAiFindings = geminiFindings ?? ruleBasedFindings;
+  const activeAiSource: 'gemini' | 'rule-based' = geminiFindings ? 'gemini' : 'rule-based';
 
   const [connection, setConnection] = useState<ConnectionStatus>({
     mode: 'demo',
@@ -103,6 +186,17 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const persistLocalEdits = useCallback(
+    (updater: (prev: LocalEditsStore) => LocalEditsStore) => {
+      setLocalEdits((prev) => {
+        const next = updater(prev);
+        saveLocalEdits(activeProduct.id, next);
+        return next;
+      });
+    },
+    [activeProduct.id]
+  );
+
   const syncData = useCallback(
     async (
       options: {
@@ -127,7 +221,7 @@ export default function App() {
         });
 
         if (result.ok && result.data) {
-          setDashboardData(result.data);
+          setBaseDashboardData(result.data);
           if (!result.data.meta.maskedContacts) {
             setContactsUnlocked(true);
           }
@@ -170,8 +264,13 @@ export default function App() {
   useEffect(() => {
     const loaded = loadApiSettings(activeProduct.id);
     setApiSettings(loaded);
-    setDashboardData(createInitialPayloadForProduct(activeProduct));
+    setLocalEdits(loadLocalEdits(activeProduct.id));
+    setCompletedAiMap(loadCompletedFindingIds(activeProduct.id));
+    setGeminiFindings(null);
+    setAiLastAnalyzedNote(null);
+    setBaseDashboardData(createInitialPayloadForProduct(activeProduct));
     setContactsUnlocked(false);
+    setEditMode(false);
     void syncData({
       nocache: true,
       silent: true,
@@ -195,6 +294,310 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [apiSettings.autoRefreshMs, syncData]);
 
+  // PIN-gated Mode Edit helpers
+  const requireEditAccess = useCallback(
+    (onAllowed: () => void) => {
+      if (editMode) {
+        onAllowed();
+        return;
+      }
+      if (apiSettings.adminPin.trim().length > 0) {
+        setEditMode(true);
+        onAllowed();
+        return;
+      }
+      pendingEditActionRef.current = onAllowed;
+      setPinModalOpen(true);
+    },
+    [editMode, apiSettings.adminPin]
+  );
+
+  const handleToggleEditMode = () => {
+    if (editMode) {
+      setEditMode(false);
+      pushToast('info', 'Mode Edit dinonaktifkan', 'Dashboard kembali ke mode tampilan baca.');
+      return;
+    }
+    if (apiSettings.adminPin.trim().length > 0) {
+      setEditMode(true);
+      pushToast('success', 'Mode Edit aktif', 'Anda dapat langsung mengubah target & data aktual.');
+      return;
+    }
+    pendingEditActionRef.current = null;
+    setPinModalOpen(true);
+  };
+
+  const handleConfirmEditPin = (enteredPin: string) => {
+    const updatedSettings: ApiSettings = {
+      ...apiSettings,
+      adminPin: enteredPin,
+    };
+    setApiSettings(updatedSettings);
+    saveApiSettings(activeProduct.id, updatedSettings);
+    setEditMode(true);
+    setPinModalOpen(false);
+    pushToast('success', 'PIN terverifikasi — Mode Edit aktif', 'PIN Admin tersimpan lokal di browser.');
+
+    const pending = pendingEditActionRef.current;
+    pendingEditActionRef.current = null;
+    if (pending) {
+      pending();
+    }
+  };
+
+  // AI Analysis Handler: refreshes BOTH Sub-Section 1 (latest live quantitative gaps) and Sub-Section 2 (AI tactical recommendations)
+  const handleReanalyzeAi = useCallback(async () => {
+    setIsAnalyzingAi(true);
+    try {
+      const activeUrl = activeProduct.defaultAppsScriptUrl || APPS_SCRIPT_URL;
+      let latestPayload = dashboardData;
+
+      // Refresh live source first so Sub-Section 1 & Sub-Section 2 both reflect the freshest spreadsheet state
+      const liveRes = await fetchLiveDashboardData(activeUrl, {
+        nocache: true,
+        pin: apiSettings.adminPin,
+      });
+      if (liveRes.ok && liveRes.data) {
+        setBaseDashboardData(liveRes.data);
+        if (!liveRes.data.meta.maskedContacts) {
+          setContactsUnlocked(true);
+        }
+        setConnection({
+          mode: 'live',
+          lastSyncedAt: liveRes.data.meta.generatedAt || new Date().toISOString(),
+          errorMessage: null,
+          rawErrorSnippet: null,
+          activeUrl,
+          isDemoFallback: false,
+        });
+        latestPayload = applyAllLocalEdits(liveRes.data, localEdits);
+      }
+
+      const summary = buildLiveDataSummaryForAi(latestPayload);
+      const res = await requestServerAiInsights(summary);
+      const nowLabel = new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
+      if (res.ok && Array.isArray(res.findings)) {
+        const normalized = normalizeGeminiFindings(res.findings);
+        if (normalized.length > 0) {
+          setGeminiFindings(normalized);
+          setAiLastAnalyzedNote(
+            `Gap kuantitatif & ${normalized.length} saran taktis Gemini AI diperbarui pada ${nowLabel} WIB.`
+          );
+          pushToast(
+            'success',
+            'Analisis AI & Data selesai',
+            `Target gap kuantitatif dan ${normalized.length} rekomendasi taktis diperbarui.`
+          );
+          return;
+        }
+      }
+
+      // Smart rule-based live analysis fallback
+      setGeminiFindings(null);
+      setAiLastAnalyzedNote(
+        `Gap kuantitatif & saran taktis diperbarui otomatis dari data live pada ${nowLabel} WIB${
+          res.reason === 'missing_api_key' ? ' (Gemini API key belum terpasang)' : ''
+        }.`
+      );
+      pushToast(
+        'info',
+        'Data & Saran diperbarui',
+        'Gap kuantitatif dan rekomendasi taktis dihitung ulang dari data live terkini.'
+      );
+    } finally {
+      setIsAnalyzingAi(false);
+    }
+  }, [activeProduct.defaultAppsScriptUrl, apiSettings.adminPin, dashboardData, localEdits, pushToast]);
+
+  const handleToggleAiDone = useCallback(
+    (findingId: string) => {
+      setCompletedAiMap((prev) => {
+        const next = { ...prev, [findingId]: !prev[findingId] };
+        saveCompletedFindingIds(activeProduct.id, next);
+        return next;
+      });
+    },
+    [activeProduct.id]
+  );
+
+  // Edit 1: Save Campaign Config & Targets (action: update_config)
+  const handleSaveCampaignConfig = async (cfg: CampaignConfigUpdatePayload) => {
+    // Always apply immediately to local state + localStorage for instant recalculation & persistence
+    persistLocalEdits((prev) => ({ ...prev, config: cfg }));
+    setGeminiFindings(null); // Re-sync rule-based findings immediately to updated targets
+
+    const activeUrl = activeProduct.defaultAppsScriptUrl || APPS_SCRIPT_URL;
+    const res = await postAppsScriptUpdate(activeUrl, {
+      action: 'update_config',
+      pin: apiSettings.adminPin,
+      payload: { ...cfg },
+    });
+
+    if (res.ok) {
+      pushToast('success', 'Tersimpan ke Spreadsheet', summarizeConfigChanges(cfg));
+    } else {
+      pushToast(
+        'info',
+        'Tersimpan Lokal',
+        `${summarizeConfigChanges(cfg)} — Proyeksi & progress bar telah terhitung ulang.`
+      );
+    }
+  };
+
+  // Edit 2A: Save Weekly Actuals (action: update_actual)
+  const handleSaveWeeklyActual = async (row: WeeklyFunnelRow) => {
+    persistLocalEdits((prev) => ({
+      ...prev,
+      weeklyRows: {
+        ...(prev.weeklyRows ?? {}),
+        [row.weekCode]: row,
+      },
+    }));
+    setGeminiFindings(null);
+
+    const activeUrl = activeProduct.defaultAppsScriptUrl || APPS_SCRIPT_URL;
+    const res = await postAppsScriptUpdate(activeUrl, {
+      action: 'update_actual',
+      pin: apiSettings.adminPin,
+      payload: {
+        entity: 'weekly_tracker',
+        ...row,
+      },
+    });
+
+    if (res.ok) {
+      pushToast('success', 'Tersimpan ke Spreadsheet', `Data aktual minggu ${row.weekCode} diperbarui.`);
+    } else {
+      pushToast(
+        'info',
+        'Tersimpan Lokal',
+        `Data minggu ${row.weekCode} tersimpan lokal dan RTR/total langsung terhitung ulang.`
+      );
+    }
+  };
+
+  // Edit 2B: Save H-Day Actuals (action: update_actual)
+  const handleSubmitHDay = async (payload: {
+    liveAttendeesActual: number;
+    liveBuyersActual: number;
+    followUpBuyersActual: number;
+  }) => {
+    persistLocalEdits((prev) => ({ ...prev, hDay: payload }));
+    const activeUrl = activeProduct.defaultAppsScriptUrl || APPS_SCRIPT_URL;
+    const res = await postAppsScriptUpdate(activeUrl, {
+      action: 'update_actual',
+      pin: apiSettings.adminPin,
+      payload: {
+        entity: 'prelaunch_hday',
+        ...payload,
+      },
+    });
+
+    if (res.ok) {
+      pushToast('success', 'Tersimpan ke Spreadsheet', 'Data Hari-H Pre-Launching diperbarui.');
+    } else {
+      pushToast(
+        'info',
+        'Tersimpan Lokal',
+        'Metrik Show-Up & Blended Conversion langsung diperbarui di browser.'
+      );
+    }
+  };
+
+  // Edit 2C: Save Grand Launch Actuals (action: update_actual)
+  const handleSubmitGrandLaunch = async (payload: {
+    extraPdfDistribution: number;
+    totalPdfLinkClicks: number;
+    buyersFromViralPdf: number;
+    buyersFromIgDigital: number;
+    buyersFromOfflineO2O: number;
+  }) => {
+    persistLocalEdits((prev) => ({ ...prev, grandLaunch: payload }));
+    const activeUrl = activeProduct.defaultAppsScriptUrl || APPS_SCRIPT_URL;
+    const res = await postAppsScriptUpdate(activeUrl, {
+      action: 'update_actual',
+      pin: apiSettings.adminPin,
+      payload: {
+        entity: 'grand_launch',
+        ...payload,
+      },
+    });
+
+    if (res.ok) {
+      pushToast('success', 'Tersimpan ke Spreadsheet', 'Data Grand Launch diperbarui.');
+    } else {
+      pushToast(
+        'info',
+        'Tersimpan Lokal',
+        'Progres target pembeli pertama & Viral Multiplier langsung diperbarui.'
+      );
+    }
+  };
+
+  // Edit 2D: Save Chapter Performance (action: update_actual)
+  const handleUpdateChapter = async (chapter: ChapterRow) => {
+    persistLocalEdits((prev) => ({
+      ...prev,
+      chapters: {
+        ...(prev.chapters ?? {}),
+        [chapter.chapterNumber]: chapter,
+      },
+    }));
+
+    const activeUrl = activeProduct.defaultAppsScriptUrl || APPS_SCRIPT_URL;
+    const res = await postAppsScriptUpdate(activeUrl, {
+      action: 'update_actual',
+      pin: apiSettings.adminPin,
+      payload: {
+        entity: 'chapter_row',
+        ...chapter,
+      },
+    });
+
+    if (res.ok) {
+      pushToast('success', 'Tersimpan ke Spreadsheet', `${chapter.chapterLabel} berhasil diperbarui.`);
+    } else {
+      pushToast(
+        'info',
+        'Tersimpan Lokal',
+        `${chapter.chapterLabel} tersimpan lokal — Gross/Net Revenue & BEP terhitung ulang.`
+      );
+    }
+  };
+
+  // Edit 3: Upsert IG Content Metrics (action: upsert_content)
+  const handleUpsertContent = async (post: ContentPost) => {
+    persistLocalEdits((prev) => ({
+      ...prev,
+      contentPosts: {
+        ...(prev.contentPosts ?? {}),
+        [post.id]: post,
+      },
+    }));
+    setGeminiFindings(null);
+
+    const activeUrl = activeProduct.defaultAppsScriptUrl || APPS_SCRIPT_URL;
+    const res = await postAppsScriptUpdate(activeUrl, {
+      action: 'upsert_content',
+      pin: apiSettings.adminPin,
+      payload: { ...post },
+    });
+
+    if (res.ok) {
+      pushToast('success', 'Tersimpan ke Spreadsheet', `Konten "${post.title}" berhasil disimpan.`);
+    } else {
+      pushToast(
+        'info',
+        'Tersimpan Lokal',
+        `Konten "${post.title}" tersimpan lokal & ringkasan IG/Funnel diperbarui.`
+      );
+    }
+  };
+
   const handleSelectProduct = (productId: string) => {
     setActiveProductId(productId);
     setActiveProdIdState(productId);
@@ -205,117 +608,6 @@ export default function App() {
     setApiSettings(next);
     saveApiSettings(activeProduct.id, next);
     pushToast('success', 'Pengaturan disimpan', 'PIN Admin & auto-refresh telah diperbarui.');
-  };
-
-  const handleSubmitHDay = async (payload: {
-    liveAttendeesActual: number;
-    liveBuyersActual: number;
-    followUpBuyersActual: number;
-  }) => {
-    const activeUrl = activeProduct.defaultAppsScriptUrl || APPS_SCRIPT_URL;
-    if (connection.mode === 'live') {
-      const res = await postAppsScriptUpdate(activeUrl, {
-        action: 'updatePreLaunchActuals',
-        pin: apiSettings.adminPin,
-        payload,
-      });
-      if (res.ok) {
-        pushToast('success', 'Data Hari-H berhasil disimpan', 'Memuat ulang data terbaru...');
-        await syncData({ nocache: true, silent: true });
-      } else {
-        pushToast('error', 'Gagal menyimpan Data Hari-H', res.message);
-      }
-      return;
-    }
-
-    setDashboardData((prev) => ({
-      ...prev,
-      preLaunch: {
-        ...prev.preLaunch,
-        hDayEvaluation: {
-          ...prev.preLaunch.hDayEvaluation,
-          ...payload,
-        },
-      },
-    }));
-    pushToast(
-      'success',
-      'Data Hari-H diperbarui (Mode Demo)',
-      'Metrik Show-Up, Blended Conversion, dan kontribusi Grand Launch terhitung ulang.'
-    );
-  };
-
-  const handleSubmitGrandLaunch = async (payload: {
-    extraPdfDistribution: number;
-    totalPdfLinkClicks: number;
-    buyersFromViralPdf: number;
-    buyersFromIgDigital: number;
-    buyersFromOfflineO2O: number;
-  }) => {
-    const activeUrl = activeProduct.defaultAppsScriptUrl || APPS_SCRIPT_URL;
-    if (connection.mode === 'live') {
-      const res = await postAppsScriptUpdate(activeUrl, {
-        action: 'updateGrandLaunchActuals',
-        pin: apiSettings.adminPin,
-        payload,
-      });
-      if (res.ok) {
-        pushToast('success', 'Data Grand Launch tersimpan', 'Memuat ulang data terbaru...');
-        await syncData({ nocache: true, silent: true });
-      } else {
-        pushToast('error', 'Gagal menyimpan Grand Launch', res.message);
-      }
-      return;
-    }
-
-    setDashboardData((prev) => ({
-      ...prev,
-      preLaunch: {
-        ...prev.preLaunch,
-        grandLaunchEvaluation: {
-          ...prev.preLaunch.grandLaunchEvaluation,
-          ...payload,
-        },
-      },
-    }));
-    pushToast(
-      'success',
-      'Data Grand Launch diperbarui (Mode Demo)',
-      'Progres 500 pembeli pertama dan Viral Multiplier PDF Ch. 1 diperbarui.'
-    );
-  };
-
-  const handleUpdateChapter = async (chapter: ChapterRow) => {
-    const activeUrl = activeProduct.defaultAppsScriptUrl || APPS_SCRIPT_URL;
-    if (connection.mode === 'live') {
-      const res = await postAppsScriptUpdate(activeUrl, {
-        action: 'updateChapterRow',
-        pin: apiSettings.adminPin,
-        payload: { ...chapter },
-      });
-      if (res.ok) {
-        pushToast('success', `${chapter.chapterLabel} disimpan`, 'Memuat ulang data Spreadsheet...');
-        await syncData({ nocache: true, silent: true });
-      } else {
-        pushToast('error', `Gagal menyimpan ${chapter.chapterLabel}`, res.message);
-      }
-      return;
-    }
-
-    setDashboardData((prev) => ({
-      ...prev,
-      postLaunch: {
-        ...prev.postLaunch,
-        chapters: prev.postLaunch.chapters.map((ch) =>
-          ch.chapterNumber === chapter.chapterNumber ? chapter : ch
-        ),
-      },
-    }));
-    pushToast(
-      'success',
-      `${chapter.chapterLabel} diperbarui (Mode Demo)`,
-      'Gross/Net Revenue, BEP, dan Konsolidasi Bulanan dihitung ulang secara otomatis.'
-    );
   };
 
   const handleUnlockContacts = async (pin: string): Promise<boolean> => {
@@ -395,17 +687,20 @@ export default function App() {
         <TopBar
           pageTitle={activeNav.label}
           product={activeProduct}
+          milestones={dynamicMilestones}
           connection={connection}
           isRefreshing={isRefreshing}
+          editMode={editMode}
+          onToggleEditMode={handleToggleEditMode}
           onRefresh={() => void syncData({ nocache: true })}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6">
           {/* Compact Mobile-Only Countdown & Sync Status Strip */}
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs sm:hidden">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs md:hidden">
             {(() => {
-              const cd = getNearestCountdown(activeProduct.milestones);
+              const cd = getNearestCountdown(dynamicMilestones);
               return cd ? (
                 <span className="inline-flex items-center gap-1.5 text-[#0F172A]">
                   <CalendarClock className="h-3.5 w-3.5 text-[#2563EB]" strokeWidth={1.75} />
@@ -468,19 +763,51 @@ export default function App() {
           ) : (
             <>
               {activeModule === 'overview' && (
-                <OverviewModule data={dashboardData} onNavigate={setActiveModule} />
+                <OverviewModule
+                  data={dashboardData}
+                  editMode={editMode}
+                  onNavigate={setActiveModule}
+                  onOpenEditConfig={() => requireEditAccess(() => setConfigModalOpen(true))}
+                  quantitativeActions={quantitativeActions}
+                  aiFindings={activeAiFindings}
+                  aiSource={activeAiSource}
+                  isAnalyzingAi={isAnalyzingAi}
+                  aiLastAnalyzedNote={aiLastAnalyzedNote}
+                  completedAiMap={completedAiMap}
+                  onToggleAiDone={handleToggleAiDone}
+                  onReanalyzeAi={() => void handleReanalyzeAi()}
+                />
               )}
               {activeModule === 'prelaunch' && (
                 <PreLaunchModule
                   data={dashboardData}
+                  editMode={editMode}
+                  onRequireEditAccess={requireEditAccess}
+                  onOpenEditConfig={() => requireEditAccess(() => setConfigModalOpen(true))}
+                  onOpenEditWeekly={(weekCode) =>
+                    requireEditAccess(() => setWeeklyModalState({ open: true, weekCode }))
+                  }
                   onSubmitHDay={handleSubmitHDay}
                   onSubmitGrandLaunch={handleSubmitGrandLaunch}
                 />
               )}
               {activeModule === 'sales' && (
-                <SalesModule data={dashboardData} onUpdateChapter={handleUpdateChapter} />
+                <SalesModule
+                  data={dashboardData}
+                  editMode={editMode}
+                  onRequireEditAccess={requireEditAccess}
+                  onUpdateChapter={handleUpdateChapter}
+                />
               )}
-              {activeModule === 'content' && <ContentModule data={dashboardData} />}
+              {activeModule === 'content' && (
+                <ContentModule
+                  data={dashboardData}
+                  editMode={editMode}
+                  onOpenUpsertContent={(post) =>
+                    requireEditAccess(() => setContentModalState({ open: true, post }))
+                  }
+                />
+              )}
               {activeModule === 'participants' && (
                 <ParticipantsModule
                   data={dashboardData}
@@ -509,6 +836,39 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* Inline Edit Modals */}
+      <PinVerifyModal
+        open={pinModalOpen}
+        onClose={() => {
+          setPinModalOpen(false);
+          pendingEditActionRef.current = null;
+        }}
+        onConfirmPin={handleConfirmEditPin}
+        existingPin={apiSettings.adminPin}
+      />
+
+      <EditCampaignConfigModal
+        open={configModalOpen}
+        onClose={() => setConfigModalOpen(false)}
+        initialConfig={extractCampaignConfig(dashboardData)}
+        onSave={handleSaveCampaignConfig}
+      />
+
+      <EditWeeklyRowModal
+        open={weeklyModalState.open}
+        onClose={() => setWeeklyModalState({ open: false })}
+        rows={dashboardData.preLaunch.weeklyTracker}
+        initialWeekCode={weeklyModalState.weekCode}
+        onSave={handleSaveWeeklyActual}
+      />
+
+      <UpsertContentModal
+        open={contentModalState.open}
+        onClose={() => setContentModalState({ open: false, post: null })}
+        editingPost={contentModalState.post}
+        onSave={handleUpsertContent}
+      />
 
       {/* Add Modular Product Modal */}
       <ModalDialog

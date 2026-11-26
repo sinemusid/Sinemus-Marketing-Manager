@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight, Edit3, Share2, Sparkles } from 'lucide-react';
+import { ArrowRight, Edit3, Plus, Share2, SlidersHorizontal, Sparkles } from 'lucide-react';
 import type { DashboardPayload } from '../../types/dashboard';
 import {
   computeGrandLaunchMetrics,
@@ -34,6 +34,10 @@ import {
 
 interface PreLaunchModuleProps {
   data: DashboardPayload;
+  editMode: boolean;
+  onRequireEditAccess: (onAllowed: () => void) => void;
+  onOpenEditConfig: () => void;
+  onOpenEditWeekly: (weekCode?: string) => void;
   onSubmitHDay: (payload: {
     liveAttendeesActual: number;
     liveBuyersActual: number;
@@ -50,6 +54,10 @@ interface PreLaunchModuleProps {
 
 export function PreLaunchModule({
   data,
+  editMode,
+  onRequireEditAccess,
+  onOpenEditConfig,
+  onOpenEditWeekly,
   onSubmitHDay,
   onSubmitGrandLaunch,
 }: PreLaunchModuleProps) {
@@ -82,23 +90,27 @@ export function PreLaunchModule({
   });
 
   const openHDayModal = () => {
-    setHDayForm({
-      liveAttendeesActual: String(preLaunch.hDayEvaluation.liveAttendeesActual),
-      liveBuyersActual: String(preLaunch.hDayEvaluation.liveBuyersActual),
-      followUpBuyersActual: String(preLaunch.hDayEvaluation.followUpBuyersActual),
+    onRequireEditAccess(() => {
+      setHDayForm({
+        liveAttendeesActual: String(preLaunch.hDayEvaluation.liveAttendeesActual),
+        liveBuyersActual: String(preLaunch.hDayEvaluation.liveBuyersActual),
+        followUpBuyersActual: String(preLaunch.hDayEvaluation.followUpBuyersActual),
+      });
+      setHDayModalOpen(true);
     });
-    setHDayModalOpen(true);
   };
 
   const openGlModal = () => {
-    setGlForm({
-      extraPdfDistribution: String(preLaunch.grandLaunchEvaluation.extraPdfDistribution),
-      totalPdfLinkClicks: String(preLaunch.grandLaunchEvaluation.totalPdfLinkClicks),
-      buyersFromViralPdf: String(preLaunch.grandLaunchEvaluation.buyersFromViralPdf),
-      buyersFromIgDigital: String(preLaunch.grandLaunchEvaluation.buyersFromIgDigital),
-      buyersFromOfflineO2O: String(preLaunch.grandLaunchEvaluation.buyersFromOfflineO2O),
+    onRequireEditAccess(() => {
+      setGlForm({
+        extraPdfDistribution: String(preLaunch.grandLaunchEvaluation.extraPdfDistribution),
+        totalPdfLinkClicks: String(preLaunch.grandLaunchEvaluation.totalPdfLinkClicks),
+        buyersFromViralPdf: String(preLaunch.grandLaunchEvaluation.buyersFromViralPdf),
+        buyersFromIgDigital: String(preLaunch.grandLaunchEvaluation.buyersFromIgDigital),
+        buyersFromOfflineO2O: String(preLaunch.grandLaunchEvaluation.buyersFromOfflineO2O),
+      });
+      setGlModalOpen(true);
     });
-    setGlModalOpen(true);
   };
 
   const handleHDaySubmit = async (e: React.FormEvent) => {
@@ -181,7 +193,17 @@ export function PreLaunchModule({
       <Panel>
         <SectionHeader
           title="A. Reverse Funnel & Pacing Harian Pre-Launch"
-          subtitle="Alur target konversi dari Views IG CTA hingga 200 pembeli Pre-Launch dan perbandingan skenario RTR"
+          subtitle={`Alur target konversi dari Views IG CTA hingga ${formatNumber(preLaunch.targets.preLaunchBuyers)} pembeli Pre-Launch dan perbandingan skenario RTR`}
+          action={
+            <button
+              type="button"
+              onClick={onOpenEditConfig}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#2563EB]" strokeWidth={1.75} />
+              <span>Edit Target & Parameter</span>
+            </button>
+          }
         />
         <div className="p-5 space-y-6">
           {/* Funnel Visual */}
@@ -340,7 +362,17 @@ export function PreLaunchModule({
       <Panel>
         <SectionHeader
           title="B. Tracker Rekap Mingguan (M0–M5)"
-          subtitle="Monitoring kinerja konten IG CTA, pendaftar baru, dan pencapaian RTR mingguan terhadap garis acuan 0,10%"
+          subtitle={`Monitoring kinerja konten IG CTA, pendaftar baru, dan pencapaian RTR mingguan terhadap garis acuan ${formatPercent(preLaunch.targets.rtrPct, 2)}`}
+          action={
+            <button
+              type="button"
+              onClick={() => onOpenEditWeekly()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1D4ED8] whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>+ Input / Edit Data</span>
+            </button>
+          }
         />
         <div className="p-5 space-y-5">
           {/* Bar Chart: RTR Aktual vs Target 0.10% */}
@@ -427,6 +459,7 @@ export function PreLaunchModule({
                   <th className="px-3 py-2.5 font-medium text-right">Target RTR</th>
                   <th className="px-3 py-2.5 font-medium text-right">Selisih RTR</th>
                   <th className="px-3 py-2.5 font-medium">Diagnosa Otomatis</th>
+                  <th className="px-3 py-2.5 font-medium text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0] bg-white">
@@ -471,6 +504,21 @@ export function PreLaunchModule({
                     <td className="px-3 py-2.5">
                       <StatusBadge tone={row.diagnosisTone}>{row.diagnosisLabel}</StatusBadge>
                     </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onOpenEditWeekly(row.weekCode)}
+                        aria-label={`Edit data ${row.weekCode}`}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                          editMode
+                            ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE]'
+                            : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1] hover:text-[#0F172A]'
+                        }`}
+                      >
+                        <Edit3 className="h-3 w-3" strokeWidth={1.75} />
+                        <span>Edit</span>
+                      </button>
+                    </td>
                   </tr>
                 ))}
                 {/* Blended Total Row */}
@@ -506,7 +554,7 @@ export function PreLaunchModule({
                   >
                     {formatSignedPercent(weekly.total.rtrDiffPct, 3)}
                   </td>
-                  <td className="px-3 py-3">
+                  <td className="px-3 py-3" colSpan={2}>
                     <StatusBadge tone={weekly.total.diagnosisTone}>
                       {weekly.total.diagnosisLabel}
                     </StatusBadge>

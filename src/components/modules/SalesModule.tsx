@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Calculator, Download, Edit3, RotateCcw, Table2 } from 'lucide-react';
+import { Calculator, Download, Edit3, Plus, RotateCcw, Table2 } from 'lucide-react';
 import type { ChapterRow, DashboardPayload, SimulatorParams } from '../../types/dashboard';
 import {
   buildGrowthScenarios,
@@ -34,10 +34,17 @@ import {
 
 interface SalesModuleProps {
   data: DashboardPayload;
+  editMode: boolean;
+  onRequireEditAccess: (onAllowed: () => void) => void;
   onUpdateChapter: (chapter: ChapterRow) => Promise<void>;
 }
 
-export function SalesModule({ data, onUpdateChapter }: SalesModuleProps) {
+export function SalesModule({
+  data,
+  editMode,
+  onRequireEditAccess,
+  onUpdateChapter,
+}: SalesModuleProps) {
   const { postLaunch } = data;
   const summary = useMemo(() => computePostLaunchSummary(postLaunch), [postLaunch]);
 
@@ -67,7 +74,7 @@ export function SalesModule({ data, onUpdateChapter }: SalesModuleProps) {
     tierRegulerCount: '0',
   });
 
-  const openEditChapter = (ch: ChapterRow) => {
+  const populateChapterForm = (ch: ChapterRow) => {
     setEditingChapter(ch);
     setChapterForm({
       promoViews: String(ch.promoViews),
@@ -79,6 +86,10 @@ export function SalesModule({ data, onUpdateChapter }: SalesModuleProps) {
       tierPreSaleCount: String(ch.tierPreSaleCount),
       tierRegulerCount: String(ch.tierRegulerCount),
     });
+  };
+
+  const openEditChapter = (ch: ChapterRow) => {
+    onRequireEditAccess(() => populateChapterForm(ch));
   };
 
   const handleSaveChapter = async (e: React.FormEvent) => {
@@ -364,7 +375,20 @@ export function SalesModule({ data, onUpdateChapter }: SalesModuleProps) {
           <Panel>
             <SectionHeader
               title="Tracker Rilis Mingguan (Chapter 2–13)"
-              subtitle="Skema 3-Tier Koin: New Release 15 Koin (Rp15.000) · Pre-Sale 7 Koin (Rp7.000) · Reguler 11 Koin (Rp11.000)"
+              subtitle={`Skema 3-Tier Koin: New Release (${formatRupiah(postLaunch.tierPricesRp.newRelease)}) · Pre-Sale (${formatRupiah(postLaunch.tierPricesRp.preSale)}) · Reguler (${formatRupiah(postLaunch.tierPricesRp.reguler)})`}
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    const first = summary.chapters[0];
+                    if (first) openEditChapter(first);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1D4ED8] whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>+ Input / Edit Data</span>
+                </button>
+              }
             />
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -446,7 +470,11 @@ export function SalesModule({ data, onUpdateChapter }: SalesModuleProps) {
                           type="button"
                           onClick={() => openEditChapter(ch)}
                           aria-label={`Edit ${ch.chapterLabel}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-medium text-[#0F172A] hover:border-[#CBD5E1] hover:bg-[#F8FAFC] whitespace-nowrap"
+                          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                            editMode
+                              ? 'border-[#BFDBFE] bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE]'
+                              : 'border-[#E2E8F0] text-[#0F172A] hover:border-[#CBD5E1] hover:bg-[#F8FAFC]'
+                          }`}
                         >
                           <Edit3 className="h-3 w-3" strokeWidth={1.75} />
                           <span>Edit</span>
@@ -848,10 +876,31 @@ export function SalesModule({ data, onUpdateChapter }: SalesModuleProps) {
       <ModalDialog
         open={Boolean(editingChapter)}
         onClose={() => setEditingChapter(null)}
-        title={`Edit Data ${editingChapter?.chapterLabel ?? ''}`}
-        description={`Perbarui realisasi performa & 3-tier koin untuk ${editingChapter?.monthLabel ?? ''} (action: updateChapterRow).`}
+        title={`Input / Edit Data ${editingChapter?.chapterLabel ?? ''}`}
+        description={`Perbarui realisasi performa & 3-tier koin untuk ${editingChapter?.monthLabel ?? ''} (dikirim via action: update_actual).`}
       >
         <form onSubmit={handleSaveChapter} className="space-y-4">
+          <div>
+            <label htmlFor="ch-selector" className="block text-xs font-medium text-[#0F172A]">
+              Pilih Chapter (2–13)
+            </label>
+            <select
+              id="ch-selector"
+              value={editingChapter?.chapterNumber ?? 2}
+              onChange={(e) => {
+                const targetNum = Number(e.target.value);
+                const found = summary.chapters.find((c) => c.chapterNumber === targetNum);
+                if (found) populateChapterForm(found);
+              }}
+              className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+            >
+              {summary.chapters.map((c) => (
+                <option key={c.chapterNumber} value={c.chapterNumber}>
+                  {c.chapterLabel} — {c.releaseDate} ({c.monthLabel})
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor="ch-views" className="block text-xs font-medium text-[#0F172A]">

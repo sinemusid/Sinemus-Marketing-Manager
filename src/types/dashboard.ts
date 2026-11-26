@@ -375,3 +375,65 @@ export interface ConnectionStatus {
   activeUrl: string;
   isDemoFallback: boolean;
 }
+
+export interface CampaignConfigUpdatePayload {
+  targetRegistrants: number;
+  targetPreLaunchBuyers: number;
+  targetFirstBuyers: number;
+  targetViewsCta: number;
+  targetRtrPct: number;
+  preLaunchEventIso: string;
+  grandLaunchEventIso: string;
+  preSalePriceRp: number;
+  preSaleCoins: number;
+}
+
+export interface LocalEditsStore {
+  config?: CampaignConfigUpdatePayload;
+  weeklyRows?: Record<string, WeeklyFunnelRow>;
+  chapters?: Record<number, ChapterRow>;
+  hDay?: {
+    liveAttendeesActual: number;
+    liveBuyersActual: number;
+    followUpBuyersActual: number;
+  };
+  grandLaunch?: {
+    extraPdfDistribution: number;
+    totalPdfLinkClicks: number;
+    buyersFromViralPdf: number;
+    buyersFromIgDigital: number;
+    buyersFromOfflineO2O: number;
+  };
+  contentPosts?: Record<string, ContentPost>;
+  updatedAt?: string;
+}
+
+export type QuantitativePriority = 'Kritis' | 'Tinggi' | 'Pantau';
+
+export interface QuantitativeGapSegment {
+  text: string;
+  bold?: boolean;
+}
+
+export interface QuantitativeDataAction {
+  id: string;
+  title: string;
+  priority: QuantitativePriority;
+  segments: QuantitativeGapSegment[];
+}
+
+export type AiFindingPriority = 'Kritis' | 'Tinggi' | 'Peluang';
+export type AiFindingCategory =
+  | 'Funnel'
+  | 'Konten'
+  | 'Komunitas & Wilayah'
+  | 'Kualitas Data';
+
+export interface AiPriorityFinding {
+  id: string;
+  priority: AiFindingPriority;
+  category: AiFindingCategory;
+  finding: string;
+  actionItems: string[];
+}
+
