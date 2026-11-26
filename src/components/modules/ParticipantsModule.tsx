@@ -448,24 +448,26 @@ export function ParticipantsModule({
           />
           <div className="p-5 space-y-5">
             {/* Affiliation Split */}
-            <div className="grid grid-cols-2 gap-3">
-              {participantInsights.institutionBreakdown.affiliationSplit.map((af, idx) => (
-                <div
-                  key={`${af.label}-${idx}`}
-                  className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5"
-                >
-                  <p className="text-[11px] font-medium text-[#64748B]">{af.label}</p>
-                  <p
-                    className={`mt-1 text-xl font-bold tabular-nums ${
-                      idx === 0 ? 'text-[#2563EB]' : 'text-[#0F172A]'
-                    }`}
+            {participantInsights.institutionBreakdown.affiliationSplit.length > 0 && (
+              <div className="grid grid-cols-2 gap-3">
+                {participantInsights.institutionBreakdown.affiliationSplit.map((af, idx) => (
+                  <div
+                    key={`${af.label}-${idx}`}
+                    className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5"
                   >
-                    {formatPercent(af.pct, 1)}{' '}
-                    <span className="text-xs font-normal text-[#64748B]">({af.count} org)</span>
-                  </p>
-                </div>
-              ))}
-            </div>
+                    <p className="text-[11px] font-medium text-[#64748B]">{af.label}</p>
+                    <p
+                      className={`mt-1 text-xl font-bold tabular-nums ${
+                        idx === 0 ? 'text-[#2563EB]' : 'text-[#0F172A]'
+                      }`}
+                    >
+                      {formatPercent(af.pct, 1)}{' '}
+                      <span className="text-xs font-normal text-[#64748B]">({af.count} org)</span>
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Education Levels */}
             <div className="space-y-2.5">
@@ -488,110 +490,138 @@ export function ParticipantsModule({
               <p className="mb-2 text-xs font-semibold text-[#0F172A]">
                 Top Sekolah & Kampus Penyumbang Pendaftar
               </p>
-              <div className="divide-y divide-[#E2E8F0] rounded-lg border border-[#E2E8F0]">
-                {participantInsights.institutionBreakdown.topInstitutions.map((inst, idx) => (
-                  <div
-                    key={`${inst.name}-${idx}`}
-                    className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <span className="font-medium text-[#0F172A]">{inst.name}</span>
-                      <span className="ml-2 text-[11px] text-[#64748B]">· {inst.affiliation}</span>
+              {participantInsights.institutionBreakdown.topInstitutions.length > 0 ? (
+                <div className="divide-y divide-[#E2E8F0] rounded-lg border border-[#E2E8F0]">
+                  {participantInsights.institutionBreakdown.topInstitutions.map((inst, idx) => (
+                    <div
+                      key={`${inst.name}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium text-[#0F172A]">{inst.name}</span>
+                        <span className="ml-2 text-[11px] text-[#64748B]">· {inst.affiliation}</span>
+                      </div>
+                      <span className="font-semibold tabular-nums text-[#2563EB] shrink-0">
+                        {inst.count} pendaftar
+                      </span>
                     </div>
-                    <span className="font-semibold tabular-nums text-[#2563EB] shrink-0">
-                      {inst.count} pendaftar
-                    </span>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3 text-xs leading-relaxed text-[#92400E]">
+                  {data.meta.dataNotes?.institutionFallbackReason ??
+                    'Data nama sekolah/kampus dan status afiliasi PERSIS belum dikirim oleh endpoint Google Apps Script.'}
+                </div>
+              )}
             </div>
           </div>
         </Panel>
 
         {/* Right: Acquisition Channel Effectiveness */}
-        <Panel>
-          <SectionHeader
-            title="Efektivitas Kanal Akuisisi"
-            subtitle="Instagram mendominasi 80,0% dari responden yang mengisi sumber informasi"
-          />
-          <div className="p-5 space-y-5">
-            <div className="h-[220px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={participantInsights.acquisitionChannels}
-                  margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                  <XAxis
-                    dataKey="channel"
-                    tick={{ fontSize: 11, fill: '#64748B' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: '#64748B' }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    formatter={(v: unknown) => [`${formatNumber(Number(v))} pendaftar`, 'Jumlah']}
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      border: '1px solid #E2E8F0',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Bar dataKey="count" radius={[4, 4, 0, 0]} barSize={36} isAnimationActive={false}>
-                    {participantInsights.acquisitionChannels.map((ch, idx) => (
-                      <Cell
-                        key={`${ch.channel}-${idx}`}
-                        fill={
-                          ch.channel === 'Instagram'
-                            ? '#2563EB'
-                            : ch.channel === 'WhatsApp'
-                              ? '#059669'
-                              : ch.channel === 'Rekomendasi Teman'
-                                ? '#D97706'
-                                : '#CBD5E1'
-                        }
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+        {(() => {
+          const totalChannelCount = participantInsights.acquisitionChannels.reduce(
+            (sum, c) => sum + c.count,
+            0
+          );
+          const untrackedCount =
+            participantInsights.acquisitionChannels.find((c) => c.channel === 'Belum Terdata')
+              ?.count ?? 0;
+          const trackedCount = Math.max(0, totalChannelCount - untrackedCount);
+          const topTracked = [...participantInsights.acquisitionChannels]
+            .filter((c) => c.channel !== 'Belum Terdata')
+            .sort((a, b) => b.count - a.count)[0];
+          const channelSubtitle =
+            topTracked && topTracked.pctOfTracked !== null
+              ? `${topTracked.channel} mendominasi ${formatPercent(topTracked.pctOfTracked, 1)} dari ${formatNumber(trackedCount)} responden yang mengisi sumber informasi`
+              : 'Distribusi sumber informasi pendaftar berdasarkan data live';
 
-            <div className="overflow-x-auto rounded-lg border border-[#E2E8F0]">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]">
-                  <tr>
-                    <th className="px-3.5 py-2.5 font-medium">Kanal Akuisisi</th>
-                    <th className="px-3.5 py-2.5 font-medium text-right">Jumlah</th>
-                    <th className="px-3.5 py-2.5 font-medium text-right">% Total (70)</th>
-                    <th className="px-3.5 py-2.5 font-medium text-right">% Responden Terdata (60)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8F0] bg-white">
-                  {participantInsights.acquisitionChannels.map((ch) => (
-                    <tr key={ch.channel} className="hover:bg-[#F8FAFC]">
-                      <td className="px-3.5 py-2.5 font-semibold text-[#0F172A]">{ch.channel}</td>
-                      <td className="px-3.5 py-2.5 text-right font-semibold tabular-nums text-[#0F172A]">
-                        {formatNumber(ch.count)}
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right tabular-nums text-[#475569]">
-                        {formatPercent(ch.pctOfTotal, 1)}
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right font-semibold tabular-nums text-[#2563EB]">
-                        {ch.pctOfTracked !== null ? formatPercent(ch.pctOfTracked, 1) : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </Panel>
+          return (
+            <Panel>
+              <SectionHeader title="Efektivitas Kanal Akuisisi" subtitle={channelSubtitle} />
+              <div className="p-5 space-y-5">
+                <div className="h-[220px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={participantInsights.acquisitionChannels}
+                      margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                      <XAxis
+                        dataKey="channel"
+                        tick={{ fontSize: 11, fill: '#64748B' }}
+                        axisLine={{ stroke: '#E2E8F0' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 11, fill: '#64748B' }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        formatter={(v: unknown) => [`${formatNumber(Number(v))} pendaftar`, 'Jumlah']}
+                        contentStyle={{
+                          backgroundColor: '#FFFFFF',
+                          border: '1px solid #E2E8F0',
+                          borderRadius: '8px',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <Bar dataKey="count" radius={[4, 4, 0, 0]} barSize={36} isAnimationActive={false}>
+                        {participantInsights.acquisitionChannels.map((ch, idx) => (
+                          <Cell
+                            key={`${ch.channel}-${idx}`}
+                            fill={
+                              ch.channel === 'Instagram'
+                                ? '#2563EB'
+                                : ch.channel === 'WhatsApp'
+                                  ? '#059669'
+                                  : ch.channel === 'Rekomendasi Teman'
+                                    ? '#D97706'
+                                    : '#CBD5E1'
+                            }
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-[#E2E8F0]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]">
+                      <tr>
+                        <th className="px-3.5 py-2.5 font-medium">Kanal Akuisisi</th>
+                        <th className="px-3.5 py-2.5 font-medium text-right">Jumlah</th>
+                        <th className="px-3.5 py-2.5 font-medium text-right">
+                          % Total ({formatNumber(totalChannelCount || kpis.totalRegistrants)})
+                        </th>
+                        <th className="px-3.5 py-2.5 font-medium text-right">
+                          % Responden Terdata ({formatNumber(trackedCount)})
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0] bg-white">
+                      {participantInsights.acquisitionChannels.map((ch) => (
+                        <tr key={ch.channel} className="hover:bg-[#F8FAFC]">
+                          <td className="px-3.5 py-2.5 font-semibold text-[#0F172A]">{ch.channel}</td>
+                          <td className="px-3.5 py-2.5 text-right font-semibold tabular-nums text-[#0F172A]">
+                            {formatNumber(ch.count)}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right tabular-nums text-[#475569]">
+                            {formatPercent(ch.pctOfTotal, 1)}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right font-semibold tabular-nums text-[#2563EB]">
+                            {ch.pctOfTracked !== null ? formatPercent(ch.pctOfTracked, 1) : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </Panel>
+          );
+        })()}
       </div>
 
       {/* Operational Data Quality Audit Panel */}

@@ -10,6 +10,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  AlertCircle,
   Download,
   Edit3,
   ExternalLink,
@@ -148,6 +149,13 @@ export function ContentModule({
 
   return (
     <div className="space-y-6">
+      {data.meta.dataNotes?.contentFallbackReason && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-xs leading-relaxed text-[#92400E]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#D97706]" strokeWidth={1.75} />
+          <span>{data.meta.dataNotes.contentFallbackReason}</span>
+        </div>
+      )}
+
       {/* Top Sub-tab Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div

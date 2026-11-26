@@ -97,6 +97,153 @@ test('parseDashboardApiResponse accepts root-level object without data wrapper a
   assert.equal(res.data.contentInsights.posts.length, 25); // falls back per-section
 });
 
+test('parseDashboardApiResponse parses new live Apps Script schema (updatedAt, marketing, participants.summary/items)', () => {
+  const newSchemaLive = {
+    ok: true,
+    status: 'ok',
+    updatedAt: '2026-11-26T22:53:37.534Z',
+    data: {
+      marketing: {
+        config: {
+          targetPembeli: 200,
+          targetPendaftar: 582,
+          targetViewsCTA: 195000,
+          hargaKoinPreSale: 0.0103,
+          targetRTR: 0.001,
+          launchDate: '2026-12-11',
+        },
+        kpi: { totalPendaftar: 0, rtrAktual: 0 },
+        igComparison: { ctaCount: 0, ctaViews: 0, allTimeViews: 0 },
+        weeklyTracker: [],
+        chapters: [{ chapter: 'Chapter 2', targetPembeli: 1000, aktualPembeli: 0, status: 'Belum Rilis' }],
+      },
+      content: {
+        total: 1,
+        ctaTotal: 0,
+        items: [{ rowIndex: 2, tanggal: '', judul: 'Definisi kampanye', views: 0, reach: 0, interactions: 0 }],
+      },
+      participants: {
+        summary: {
+          totalPendaftar: 75,
+          rataRataHarian: 6.8,
+          emailValidText: '75 / 75 (100.0%)',
+          duplikatText: '0 Entri Duplikat (75 Pendaftar Unik dari 75 Total Entri)',
+        },
+        total: 75,
+        items: [
+          {
+            tanggal: '2026-11-25',
+            nama: 'A',
+            email: 'a***@gmail.com',
+            whatsapp: '0812****111',
+            usia: 18,
+            kota: 'Bandung Raya',
+            instansi: 'Bandung Raya',
+            afiliasiPersis: 'Mahasiswa/Kampus',
+            kanal: 'IG',
+            statusEmail: 'Valid',
+            duplikat: 'Unik',
+          },
+          {
+            tanggal: '2026-11-26',
+            nama: 'B',
+            email: 'b***@gmail.com',
+            whatsapp: '0812****222',
+            usia: 16,
+            kota: 'Garut',
+            instansi: 'Jawa Barat Non-Bandung',
+            afiliasiPersis: 'Pelajar SMA/SMK/MA/Pesantren',
+            kanal: 'WA',
+            statusEmail: 'Valid',
+            duplikat: 'Unik',
+          },
+          {
+            tanggal: '2026-11-26',
+            nama: 'C',
+            email: 'c***@gmail.com',
+            whatsapp: '0812****333',
+            usia: '',
+            kota: 'Bandung Raya',
+            instansi: 'Bandung Raya',
+            afiliasiPersis: 'Mahasiswa/Kampus',
+            kanal: 'IG',
+            statusEmail: 'Valid',
+            duplikat: 'Unik',
+          },
+        ],
+      },
+    },
+  };
+
+  const res = parseDashboardApiResponse(newSchemaLive);
+  assert.equal(res.ok, true);
+  assert.ok(res.data);
+  assert.equal(res.data.meta.generatedAt, '2026-11-26T22:53:37.534Z');
+  assert.equal(res.data.preLaunch.actuals.registrants, 75);
+  assert.equal(res.data.preLaunch.pacingAndDiagnosis.actualDailyRunRate, 6.8);
+  assert.equal(res.data.participantInsights.kpis.emailValidityPct, 100);
+  assert.equal(res.data.participantInsights.kpis.validEmailCount, 75);
+  assert.equal(res.data.participantInsights.kpis.duplicateCount, 0);
+  assert.equal(res.data.participantInsights.kpis.peakDayDate, '26 Nov');
+  assert.equal(res.data.participantInsights.kpis.peakDayCount, 2);
+  assert.equal(res.data.participantInsights.dailyTrend.length, 2);
+  assert.equal(res.data.postLaunch.tierPricesRp.preSale, 7000); // ignores bogus 0.0103
+  assert.equal(res.data.contentInsights.posts.length, 25); // keeps fallback when all content items have 0 metrics
+  assert.ok(res.data.meta.dataNotes?.contentFallbackReason);
+  assert.equal(res.data.participantInsights.institutionBreakdown.topInstitutions.length, 0);
+  assert.equal(res.data.participantInsights.institutionBreakdown.affiliationSplit.length, 0);
+  assert.ok(res.data.meta.dataNotes?.institutionFallbackReason);
+
+  // Also verify live aggregation once Apps Script maps real school names & PERSIS affiliation
+  const fixedCols = structuredClone(newSchemaLive);
+  fixedCols.data.participants.items = [
+    {
+      tanggal: '2026-11-26',
+      nama: 'D',
+      email: 'd@mail.com',
+      whatsapp: '081',
+      usia: 17,
+      kota: 'Bandung Raya',
+      instansi: 'PPI 1 Pajagalan',
+      afiliasiPersis: 'PERSIS',
+      kanal: 'IG',
+      statusEmail: 'Valid',
+      duplikat: 'Unik',
+    },
+    {
+      tanggal: '2026-11-26',
+      nama: 'E',
+      email: 'e@mail.com',
+      whatsapp: '082',
+      usia: 19,
+      kota: 'Bandung Raya',
+      instansi: 'PPI 1 Pajagalan',
+      afiliasiPersis: 'PERSIS',
+      kanal: 'WA',
+      statusEmail: 'Valid',
+      duplikat: 'Unik',
+    },
+    {
+      tanggal: '2026-11-26',
+      nama: 'F',
+      email: 'f@mail.com',
+      whatsapp: '083',
+      usia: 20,
+      kota: 'Garut',
+      instansi: 'UIN SGD Bandung',
+      afiliasiPersis: 'Umum',
+      kanal: 'IG',
+      statusEmail: 'Valid',
+      duplikat: 'Unik',
+    },
+  ];
+  const resFixed = parseDashboardApiResponse(fixedCols);
+  assert.equal(resFixed.ok, true);
+  assert.equal(resFixed.data?.participantInsights.institutionBreakdown.topInstitutions[0].name, 'PPI 1 Pajagalan');
+  assert.equal(resFixed.data?.participantInsights.institutionBreakdown.topInstitutions[0].count, 2);
+  assert.equal(resFixed.data?.participantInsights.institutionBreakdown.affiliationSplit[0].count, 2);
+});
+
 test('parseDashboardApiResponse returns clear error on ok:false or invalid JSON shapes', () => {
   const err1 = parseDashboardApiResponse({ ok: false, error: 'PIN salah' });
   assert.equal(err1.ok, false);

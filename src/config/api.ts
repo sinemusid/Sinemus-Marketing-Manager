@@ -85,6 +85,7 @@ export async function fetchLiveDashboardData(
     const res = await fetch(endpoint, {
       method: 'GET',
       redirect: 'follow',
+      cache: 'no-store',
     });
 
     rawText = await res.text();
@@ -140,7 +141,7 @@ export async function pingAppsScriptApi(
   let rawText = '';
   try {
     const endpoint = buildGetEndpoint(baseUrl || APPS_SCRIPT_URL, { action: 'ping' });
-    const res = await fetch(endpoint, { method: 'GET', redirect: 'follow' });
+    const res = await fetch(endpoint, { method: 'GET', redirect: 'follow', cache: 'no-store' });
     const latencyMs = Math.round(performance.now() - startedAt);
     rawText = await res.text();
     const rawSnippet = rawText.slice(0, 300);

@@ -57,6 +57,10 @@ export interface DashboardMeta {
   dataAsOf: string;
   maskedContacts: boolean;
   sources: SpreadsheetSource[];
+  dataNotes?: {
+    contentFallbackReason?: string;
+    institutionFallbackReason?: string;
+  };
 }
 
 export interface WeeklyFunnelRow {
