@@ -1,0 +1,6 @@
+{
+  "name": "Sinemus Analytics — Dashboard Komik Khoas",
+  "description": "Dashboard performa marketing, funnel pre-launch, sales pasca launching, dan insight konten & peserta produk Komik Khoas (PT Sineas Muslim Indonesia).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
