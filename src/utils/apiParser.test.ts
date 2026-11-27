@@ -244,6 +244,207 @@ test('parseDashboardApiResponse parses new live Apps Script schema (updatedAt, m
   assert.equal(resFixed.data?.participantInsights.institutionBreakdown.affiliationSplit[0].count, 2);
 });
 
+test('parseDashboardApiResponse accurately syncs Non-PERSIS/Umum, klasterWilayah, sesiWaktu, live content.items, weeklyTracker, and dailyRecommendations', () => {
+  const realShapePayload = {
+    ok: true,
+    updatedAt: '2026-11-27T01:00:00.000Z',
+    data: {
+      marketing: {
+        config: {
+          targetPendaftar: 582,
+          targetViewsCTA: 195000,
+          targetRTR: 0.001,
+          launchDate: '2026-12-11',
+        },
+        kpi: { totalPendaftar: 0, rtrAktual: 0 },
+        igComparison: { ctaCount: 0, ctaViews: 0, allTimeViews: 0 },
+        weeklyTracker: [],
+      },
+      content: {
+        items: [
+          {
+            tanggal: '26 Oktober 2026',
+            judul: 'KHOAS AKAN DIANGKAT JADI KOMIK',
+            format: 'REELS',
+            akunPost: '@ucupilem',
+            bentukCampaign: 'OFFICIAL ANNOUNCEMENT',
+            isCTA: false,
+            views: 15006,
+            reach: 10032,
+            interactions: 1351,
+            profileVisit: 120,
+            follow: 45,
+            erv: 9.003,
+            link: 'https://instagram.com/reel/1',
+          },
+          {
+            tanggal: '2 Novemver 2026',
+            judul: 'Teaser Khoas CTA #1',
+            format: 'REELS',
+            akunPost: '@sineasmuslim.id',
+            bentukCampaign: 'PRE-LAUNCH CTA',
+            isCTA: true,
+            views: 100000,
+            reach: 55000,
+            interactions: 4500,
+            profileVisit: 200,
+            follow: 80,
+            erv: 4.5,
+            link: 'https://instagram.com/reel/2',
+          },
+          {
+            tanggal: '2026-11-24',
+            judul: 'Countdown Pre-Launch CTA #2',
+            format: 'CAROUSEL',
+            akunPost: '@madrasahpena',
+            bentukCampaign: 'PRE-LAUNCH CTA',
+            isCTA: true,
+            views: 62503,
+            reach: 35333,
+            interactions: 2066,
+            profileVisit: 133,
+            follow: 22,
+            erv: 3.3,
+            link: 'https://instagram.com/p/3',
+          },
+        ],
+      },
+      participants: {
+        summary: {
+          totalPendaftar: 4,
+          rataRataHarian: 2.0,
+          emailValidText: '4 / 4 (100.0%)',
+          duplikatText: '0 Entri Duplikat (4 Pendaftar Unik dari 4 Total Entri)',
+        },
+        total: 4,
+        items: [
+          {
+            tanggal: '2026-11-18',
+            sesiWaktu: 'Malam',
+            nama: 'A',
+            email: 'a@mail.com',
+            whatsapp: '081',
+            usia: 18,
+            kota: 'Bandung Raya',
+            klasterWilayah: 'Bandung Raya',
+            jenjang: 'Mahasiswa/Kampus',
+            instansi: 'UIN Sunan Gunung Djati Bandung',
+            afiliasiPersis: 'Non-PERSIS/Umum',
+            kanal: 'Instagram',
+            statusEmail: 'Valid',
+            duplikat: 'Unik',
+          },
+          {
+            tanggal: '2026-11-24',
+            sesiWaktu: 'Malam',
+            nama: 'B',
+            email: 'b@mail.com',
+            whatsapp: '082',
+            usia: 17,
+            kota: 'Garut',
+            klasterWilayah: 'Jawa Barat Non-Bandung',
+            jenjang: 'Pelajar SMA/SMK/MA/Pesantren',
+            instansi: 'MA Persis 60 Katapang',
+            afiliasiPersis: 'Jaringan PERSIS/PPI',
+            kanal: 'WhatsApp',
+            statusEmail: 'Valid',
+            duplikat: 'Unik',
+          },
+          {
+            tanggal: '2026-11-25',
+            sesiWaktu: 'Pagi',
+            nama: 'C',
+            email: 'c@mail.com',
+            whatsapp: '083',
+            usia: 17,
+            kota: 'Bandung Raya',
+            klasterWilayah: 'Bandung Raya',
+            jenjang: 'Pelajar SMA/SMK/MA/Pesantren',
+            instansi: 'ma persis 60 katapang',
+            afiliasiPersis: 'Jaringan PERSIS/PPI',
+            kanal: 'Instagram',
+            statusEmail: 'Valid',
+            duplikat: 'Unik',
+          },
+          {
+            tanggal: '2026-11-26',
+            sesiWaktu: 'Sore',
+            nama: 'D',
+            email: 'd@mail.com',
+            whatsapp: '084',
+            usia: 21,
+            kota: 'Kendal',
+            klasterWilayah: 'Luar Jawa Barat',
+            jenjang: 'Mahasiswa/Kampus',
+            instansi: 'sekolah',
+            afiliasiPersis: 'Non-PERSIS/Umum',
+            kanal: 'Instagram',
+            statusEmail: 'Valid',
+            duplikat: 'Unik',
+          },
+        ],
+      },
+    },
+  };
+
+  const res = parseDashboardApiResponse(realShapePayload);
+  assert.equal(res.ok, true);
+  assert.ok(res.data);
+
+  // 1. Live content.items syncs preLaunch.actuals & posts cleanly (no content fallback)
+  assert.equal(res.data.meta.dataNotes?.contentFallbackReason, undefined);
+  assert.equal(res.data.contentInsights.posts.length, 3);
+  assert.equal(res.data.contentInsights.posts[0].account, '@ucupilem');
+  assert.equal(res.data.contentInsights.posts[1].date, '2026-11-02');
+  assert.equal(res.data.preLaunch.actuals.ctaContents, 2);
+  assert.equal(res.data.preLaunch.actuals.viewsCta, 162503);
+  assert.equal(res.data.preLaunch.actuals.allTimeContents, 3);
+  assert.equal(res.data.preLaunch.actuals.allTimeViews, 177509);
+
+  // 2. Weekly tracker M0..M5 synced live with content CTA + participants
+  const totalWeeklyReg = res.data.preLaunch.weeklyTracker.reduce((s, r) => s + r.newRegistrants, 0);
+  const totalWeeklyViews = res.data.preLaunch.weeklyTracker.reduce((s, r) => s + r.viewsCta, 0);
+  assert.equal(totalWeeklyReg, 4);
+  assert.equal(totalWeeklyViews, 162503);
+
+  // 3. Non-PERSIS/Umum must NOT be counted as PERSIS/PPI
+  const aff = res.data.participantInsights.institutionBreakdown.affiliationSplit;
+  assert.equal(aff[0].label, 'Jaringan PERSIS / PPI');
+  assert.equal(aff[0].count, 2);
+  assert.equal(aff[0].pct, 50);
+  assert.equal(aff[1].label, 'Umum / Non-PERSIS');
+  assert.equal(aff[1].count, 2);
+  assert.equal(res.data.participantInsights.kpis.persisAffiliationPct, 50);
+
+  // 4. Top institutions dedupes case-insensitively, filters generic 'sekolah', tags UIN as Umum
+  const topInst = res.data.participantInsights.institutionBreakdown.topInstitutions;
+  assert.equal(topInst.length, 2);
+  assert.equal(topInst[0].name, 'MA Persis 60 Katapang');
+  assert.equal(topInst[0].count, 2);
+  assert.equal(topInst[0].affiliation, 'PERSIS/PPI');
+  assert.equal(topInst[1].name, 'UIN Sunan Gunung Djati Bandung');
+  assert.equal(topInst[1].affiliation, 'Umum');
+
+  // 5. klasterWilayah accurately populates Jawa Barat Non-Bandung
+  const clusters = res.data.participantInsights.regionDistribution.clusters;
+  assert.equal(clusters.find((c) => c.cluster === 'Bandung Raya')?.count, 2);
+  assert.equal(clusters.find((c) => c.cluster === 'Jawa Barat Non-Bandung')?.count, 1);
+  assert.equal(clusters.find((c) => c.cluster === 'Luar Jawa Barat')?.count, 1);
+
+  // 6. sesiWaktu aggregated live
+  assert.equal(res.data.participantInsights.kpis.topSessionName, 'Malam');
+  assert.equal(res.data.participantInsights.kpis.topSessionPct, 50);
+
+  // 7. Dynamic dailyRecommendations reflect live counts (never stale '70 pendaftar' or '4 email')
+  const recsText = res.data.participantInsights.dailyRecommendations
+    .map((r) => `${r.finding} ${r.action}`)
+    .join(' ');
+  assert.ok(recsText.includes('4 dari target 582'));
+  assert.ok(recsText.includes('100,0%'));
+  assert.equal(recsText.includes('70 pendaftar'), false);
+  assert.equal(recsText.includes('4 email tidak valid'), false);
+});
+
 test('parseDashboardApiResponse returns clear error on ok:false or invalid JSON shapes', () => {
   const err1 = parseDashboardApiResponse({ ok: false, error: 'PIN salah' });
   assert.equal(err1.ok, false);

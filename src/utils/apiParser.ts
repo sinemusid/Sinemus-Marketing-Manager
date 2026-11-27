@@ -138,7 +138,8 @@ function normalizeChannelName(
 function normalizeClusterName(
   raw: string
 ): 'Bandung Raya' | 'Jawa Barat Non-Bandung' | 'Luar Jawa Barat' {
-  const low = raw.toLowerCase();
+  const low = raw.trim().toLowerCase();
+  if (low.includes('luar')) return 'Luar Jawa Barat';
   if (low.includes('bandung raya')) return 'Bandung Raya';
   if (low.includes('non-bandung') || low.includes('jawa barat') || low.includes('jabar')) {
     return 'Jawa Barat Non-Bandung';
@@ -171,6 +172,63 @@ function formatIsoDateWib(isoStr: string): string | null {
   } catch {
     return null;
   }
+}
+
+function isPersisAffiliation(raw: string): boolean {
+  const low = raw.trim().toLowerCase();
+  if (!low) return false;
+  if (
+    low.includes('non-persis') ||
+    low.includes('non persis') ||
+    low.includes('nonpersis') ||
+    low.includes('bukan persis')
+  ) {
+    return false;
+  }
+  return (
+    low.includes('persis') ||
+    low.includes('ppi') ||
+    low.includes('iaipi') ||
+    low.includes('staipi') ||
+    low.includes('persatuan islam') ||
+    low === 'ya' ||
+    low === 'true'
+  );
+}
+
+function parseDateToIsoYmd(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+
+  const dmyMatch = /^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/.exec(s);
+  if (dmyMatch) {
+    const day = dmyMatch[1].padStart(2, '0');
+    const monRaw = dmyMatch[2].toLowerCase();
+    const year = dmyMatch[3];
+    const monMap: Array<[string, string]> = [
+      ['jan', '01'],
+      ['feb', '02'],
+      ['mar', '03'],
+      ['apr', '04'],
+      ['mei', '05'],
+      ['may', '05'],
+      ['jun', '06'],
+      ['jul', '07'],
+      ['agu', '08'],
+      ['aug', '08'],
+      ['sep', '09'],
+      ['okt', '10'],
+      ['oct', '10'],
+      ['nov', '11'],
+      ['des', '12'],
+      ['dec', '12'],
+    ];
+    const found = monMap.find(([prefix]) => monRaw.startsWith(prefix));
+    if (found) return `${year}-${found[1]}-${day}`;
+  }
+  return null;
 }
 
 function normalizeLaunchDateIso(raw: string, defaultTimeOffset: string, fallbackIso: string): string {
@@ -388,46 +446,144 @@ export function parseDashboardApiResponse(rawJson: unknown): {
     (positiveNum(mktKpi.totalPendaftar) ? positiveNum(mktConfig.targetViewsCTA) : undefined) ??
     computedRequiredViews;
 
-  // IG actuals: use live values if positive (legacy or new marketing.igComparison), else retain per-section fallback
+  // Pre-parse content items FIRST so live IG actuals (CTA & All-Time) and Weekly Tracker M0-M5
+  // stay 100% synced even when `marketing.igComparison` is 0 or `marketing.weeklyTracker` is []
+  const rawItems = Array.isArray(rawContent.items)
+    ? rawContent.items
+    : Array.isArray(rawContent.posts)
+      ? rawContent.posts
+      : null;
+
+  const rawItemsHaveMetrics =
+    rawItems !== null &&
+    rawItems.some((item) => {
+      if (!isObject(item)) return false;
+      return (
+        num(item.views, 0) > 0 ||
+        num(item.reach, 0) > 0 ||
+        num(item.totalInteraction ?? item.interactions, 0) > 0 ||
+        str(item.date ?? item.tanggal, '').length > 0
+      );
+    });
+
+  if (rawItems && rawItems.length > 0 && !rawItemsHaveMetrics) {
+    dataNotes.contentFallbackReason = `Endpoint Apps Script saat ini mengembalikan ${rawItems.length} baris di "content.items" tanpa tanggal & dengan 0 views/reach (tampaknya membaca tab strategi/definisi kampanye, bukan tab log performa konten IG). Menampilkan data cadangan sementara agar grafik tidak nol.`;
+  }
+
+  const posts: ContentPost[] =
+    rawItems && rawItemsHaveMetrics
+      ? rawItems.map((item, idx) => {
+          const rec = isObject(item) ? item : {};
+          const idea = str(rec.idea);
+          const desc = str(rec.deskripsi ?? rec.description);
+          const title = str(rec.title ?? rec.judul, idea || desc || `Konten #${idx + 1}`);
+          const viewsVal = num(rec.views, 0);
+          const interVal = num(rec.totalInteraction ?? rec.interactions, 0);
+          const rawErv = num(rec.ervPct ?? rec.erv, 0);
+          const computedErvPct = viewsVal > 0 ? (interVal / viewsVal) * 100 : 0;
+          const isFractionErv =
+            rawErv > 0 && rawErv <= 1 && computedErvPct > 1 && Math.abs(rawErv * 100 - computedErvPct) < 2;
+          const ervPct =
+            rawErv > 0
+              ? Number((isFractionErv ? rawErv * 100 : rawErv).toFixed(2))
+              : Number(computedErvPct.toFixed(2));
+          const rawDate = str(rec.date ?? rec.tanggal, '-');
+          const isoDate = parseDateToIsoYmd(rawDate) ?? rawDate;
+          return {
+            id: `IG-${str(rec.id ?? rec.rowIndex, String(idx + 1))}`,
+            date: isoDate,
+            title,
+            isPreLaunchCta: Boolean(rec.isPreLaunchCta ?? rec.isCTA),
+            format: normalizeFormat(rec.format),
+            account: normalizeAccount(rec.akunPost ?? rec.account),
+            campaign: normalizeCampaign(
+              rec.bentukCampaign ?? rec.campaignType ?? rec.campaign ?? rec.kategori
+            ),
+            views: viewsVal,
+            reach: num(rec.reach, 0),
+            nonFollowerPct: Number(num(rec.nonFollowerPct ?? rec.nonFollowerViewPct, 0).toFixed(1)),
+            likes: num(rec.likes, 0),
+            comments: num(rec.comments, 0),
+            saves: num(rec.saves, 0),
+            shares: num(rec.shares, 0),
+            interactions: interVal,
+            ervPct,
+            profileVisits: num(rec.profileVisits ?? rec.profileVisit, 0),
+            follows: num(rec.follow ?? rec.follows, 0),
+            finding: str(rec.finding, '—'),
+            evaluation: str(rec.evaluation, '—'),
+            postUrl: str(rec.link ?? rec.postUrl, 'https://instagram.com'),
+          };
+        })
+      : fallback.contentInsights.posts;
+
+  const derivedFromLivePosts = rawItems !== null && rawItemsHaveMetrics;
+  const liveCtaPosts = posts.filter((p) => p.isPreLaunchCta);
+  const derivedAllViews = posts.reduce((s, p) => s + p.views, 0);
+  const derivedAllReach = posts.reduce((s, p) => s + p.reach, 0);
+  const derivedAllErv =
+    posts.length > 0
+      ? Number((posts.reduce((s, p) => s + p.ervPct, 0) / posts.length).toFixed(2))
+      : 0;
+  const derivedCtaViews = liveCtaPosts.reduce((s, p) => s + p.views, 0);
+  const derivedCtaReach = liveCtaPosts.reduce((s, p) => s + p.reach, 0);
+  const derivedCtaProfVisits = liveCtaPosts.reduce((s, p) => s + p.profileVisits, 0);
+  const derivedCtaErv =
+    liveCtaPosts.length > 0
+      ? Number((liveCtaPosts.reduce((s, p) => s + p.ervPct, 0) / liveCtaPosts.length).toFixed(2))
+      : 0;
+
+  // IG actuals: prefer explicit legacy/marketing igComparison if positive, else derive live from content.items, else fallback
   const hasLiveMktIg =
     (positiveNum(mktIg.ctaViews) ?? 0) > 0 || (positiveNum(mktIg.allTimeViews) ?? 0) > 0;
   const viewsCtaActual =
     positiveNum(preIgCta.views) ??
     (hasLiveMktIg ? positiveNum(mktIg.ctaViews) : undefined) ??
+    (derivedFromLivePosts && derivedCtaViews > 0 ? derivedCtaViews : undefined) ??
     fallback.preLaunch.actuals.viewsCta;
   const ctaContentsActual =
     positiveNum(preIgCta.contentCount) ??
     (hasLiveMktIg ? positiveNum(mktIg.ctaCount) : undefined) ??
+    (derivedFromLivePosts && liveCtaPosts.length > 0 ? liveCtaPosts.length : undefined) ??
     fallback.preLaunch.actuals.ctaContents;
   const reachCtaActual =
     positiveNum(preIgCta.reach) ??
     (hasLiveMktIg ? positiveNum(mktIg.ctaReach) : undefined) ??
+    (derivedFromLivePosts && derivedCtaReach > 0 ? derivedCtaReach : undefined) ??
     fallback.preLaunch.actuals.reachCta;
   const profileVisitsCtaActual =
     positiveNum(preIgCta.profileVisits) ??
     (hasLiveMktIg ? positiveNum(mktIg.ctaProfileVisit) : undefined) ??
+    (derivedFromLivePosts && derivedCtaProfVisits > 0 ? derivedCtaProfVisits : undefined) ??
     fallback.preLaunch.actuals.profileVisitsCta;
   const allTimeContentsActual =
     positiveNum(preIgAll.contentCount) ??
     (hasLiveMktIg ? positiveNum(mktIg.allTimeCount) : undefined) ??
+    (derivedFromLivePosts && posts.length > 0 ? posts.length : undefined) ??
     fallback.preLaunch.actuals.allTimeContents;
   const allTimeViewsActual =
     positiveNum(preIgAll.views) ??
     (hasLiveMktIg ? positiveNum(mktIg.allTimeViews) : undefined) ??
+    (derivedFromLivePosts && derivedAllViews > 0 ? derivedAllViews : undefined) ??
     fallback.preLaunch.actuals.allTimeViews;
   const allTimeReachActual =
     positiveNum(preIgAll.reach) ??
     (hasLiveMktIg ? positiveNum(mktIg.allTimeReach) : undefined) ??
+    (derivedFromLivePosts && derivedAllReach > 0 ? derivedAllReach : undefined) ??
     fallback.preLaunch.actuals.allTimeReach;
   const allTimeErvPct = pctFromFractionOrPct(
-    preIgAll.erv ?? (hasLiveMktIg ? positiveNum(mktIg.allTimeERV) : undefined),
+    preIgAll.erv ??
+      (hasLiveMktIg ? positiveNum(mktIg.allTimeERV) : undefined) ??
+      (derivedFromLivePosts && derivedAllErv > 0 ? derivedAllErv : undefined),
     fallback.preLaunch.actuals.allTimeErvPct,
-    true
+    !derivedFromLivePosts
   );
   const ctaErvPct = pctFromFractionOrPct(
-    preIgCta.erv ?? (hasLiveMktIg ? positiveNum(mktIg.ctaERV) : undefined),
+    preIgCta.erv ??
+      (hasLiveMktIg ? positiveNum(mktIg.ctaERV) : undefined) ??
+      (derivedFromLivePosts && derivedCtaErv > 0 ? derivedCtaErv : undefined),
     fallback.preLaunch.actuals.ctaErvPct,
-    true
+    !derivedFromLivePosts
   );
 
   const preLaunchEventIso = normalizeLaunchDateIso(
@@ -517,7 +673,7 @@ export function parseDashboardApiResponse(rawJson: unknown): {
     : [
         `Naikkan RTR dari ${rtrFormatted}% menuju >=${targetRtrFormatted}% dengan CTA verbal & visual di 10 detik awal Reels serta Link Sticker IG Story.`,
         `Kebut run-rate pendaftaran dari ${actualDailyRunRate.toFixed(1).replace('.', ',')}/hari menjadi ${requiredDailyRunRate.toFixed(1).replace('.', ',')}/hari (sisa ${daysRemaining} hari menuju launching) melalui aktivasi komunitas & KOL terkonfirmasi.`,
-        `Fokuskan distribusi Story & broadcast WhatsApp di jam puncak pendaftaran Malam (19.00–22.00 WIB) dan Sore (15.00–18.00 WIB).`,
+        `Fokuskan distribusi Story & broadcast WhatsApp pada jam puncak pendaftaran live berdasarkan tren peserta terbaru.`,
       ];
 
   const contributionScenarios: PreLaunchScenarioRow[] =
@@ -543,7 +699,13 @@ export function parseDashboardApiResponse(rawJson: unknown): {
             note: def.note,
           };
         })
-      : fallback.preLaunch.contributionScenarios;
+      : fallback.preLaunch.contributionScenarios.map((def) => ({
+          ...def,
+          estimatedContentsNeeded:
+            avgViewsPerCtaContent > 0
+              ? Math.ceil(def.requiredViewsAtTargetRtr / avgViewsPerCtaContent)
+              : def.estimatedContentsNeeded,
+        }));
 
   const rawWeeklyList =
     Array.isArray(rawPre.weeklyTracker) && rawPre.weeklyTracker.length > 0
@@ -552,26 +714,108 @@ export function parseDashboardApiResponse(rawJson: unknown): {
         ? rawMarketing.weeklyTracker
         : null;
 
-  const weeklyTracker: WeeklyFunnelRow[] = rawWeeklyList
-    ? rawWeeklyList.map((w, idx) => {
-        const rec = isObject(w) ? w : {};
-        const weekLabel = str(rec.week ?? rec.minggu, `Minggu ${idx}`);
-        const viewsCta = num(rec.viewsCta ?? rec.views, 0);
-        const ctaContents = num(rec.ctaContentCount ?? rec.ctaCount, 0);
-        return {
-          weekCode: str(rec.weekCode, `M${idx}`),
-          label: weekLabel,
-          period: str(rec.period ?? rec.periode, `Minggu ${idx}`),
-          status: viewsCta > 0 || ctaContents > 0 ? 'completed' : 'upcoming',
-          ctaContents,
-          viewsCta,
-          reachCta: num(rec.reachCta ?? rec.reach, 0),
-          profileVisits: num(rec.profileVisitsCta ?? rec.profileVisits, 0),
-          newRegistrants: num(rec.newRegistrants ?? rec.pendaftar, 0),
-          targetRtrPct: pctFromFractionOrPct(rec.targetRtr, targetRtrPct, true),
-        };
-      })
-    : fallback.preLaunch.weeklyTracker;
+  let weeklyTracker: WeeklyFunnelRow[];
+  if (rawWeeklyList) {
+    weeklyTracker = rawWeeklyList.map((w, idx) => {
+      const rec = isObject(w) ? w : {};
+      const weekLabel = str(rec.week ?? rec.minggu, `Minggu ${idx}`);
+      const viewsCta = num(rec.viewsCta ?? rec.views, 0);
+      const ctaContents = num(rec.ctaContentCount ?? rec.ctaCount, 0);
+      return {
+        weekCode: str(rec.weekCode, `M${idx}`),
+        label: weekLabel,
+        period: str(rec.period ?? rec.periode, `Minggu ${idx}`),
+        status: viewsCta > 0 || ctaContents > 0 ? 'completed' : 'upcoming',
+        ctaContents,
+        viewsCta,
+        reachCta: num(rec.reachCta ?? rec.reach, 0),
+        profileVisits: num(rec.profileVisitsCta ?? rec.profileVisits, 0),
+        newRegistrants: num(rec.newRegistrants ?? rec.pendaftar, 0),
+        targetRtrPct: pctFromFractionOrPct(rec.targetRtr, targetRtrPct, true),
+      };
+    });
+  } else if (derivedFromLivePosts || (rawParticipantItems && rawParticipantItems.length > 0)) {
+    // Build M0..M5 Weekly Tracker live directly from CTA posts + participant registration dates
+    const weekDefs = [
+      { code: 'M0', label: 'Minggu 0 (Teaser)', period: '10–15 Nov 2026', start: '2026-10-01', end: '2026-11-15' },
+      { code: 'M1', label: 'Minggu 1', period: '16–22 Nov 2026', start: '2026-11-16', end: '2026-11-22' },
+      { code: 'M2', label: 'Minggu 2', period: '23–26 Nov 2026', start: '2026-11-23', end: '2026-11-26' },
+      { code: 'M3', label: 'Minggu 3', period: '27 Nov–3 Des 2026', start: '2026-11-27', end: '2026-12-03' },
+      { code: 'M4', label: 'Minggu 4', period: '4–10 Des 2026', start: '2026-12-04', end: '2026-12-10' },
+      { code: 'M5', label: 'Minggu 5 (Hari-H)', period: '11 Des 2026', start: '2026-12-11', end: '2026-12-31' },
+    ];
+    const buckets = weekDefs.map((w) => ({
+      ...w,
+      ctaContents: 0,
+      viewsCta: 0,
+      reachCta: 0,
+      profileVisits: 0,
+      newRegistrants: 0,
+    }));
+
+    const findBucketIdx = (isoYmd: string | null): number => {
+      if (!isoYmd) return -1;
+      return buckets.findIndex((b) => isoYmd >= b.start && isoYmd <= b.end);
+    };
+
+    if (derivedFromLivePosts) {
+      for (const p of liveCtaPosts) {
+        const bIdx = findBucketIdx(parseDateToIsoYmd(p.date));
+        if (bIdx >= 0) {
+          buckets[bIdx].ctaContents += 1;
+          buckets[bIdx].viewsCta += p.views;
+          buckets[bIdx].reachCta += p.reach;
+          buckets[bIdx].profileVisits += p.profileVisits;
+        }
+      }
+    } else {
+      // Retain fallback weekly IG columns if live posts had 0 metrics
+      fallback.preLaunch.weeklyTracker.forEach((fw, i) => {
+        if (buckets[i]) {
+          buckets[i].ctaContents = fw.ctaContents;
+          buckets[i].viewsCta = fw.viewsCta;
+          buckets[i].reachCta = fw.reachCta;
+          buckets[i].profileVisits = fw.profileVisits;
+        }
+      });
+    }
+
+    if (rawParticipantItems && rawParticipantItems.length > 0) {
+      for (const item of rawParticipantItems) {
+        const bIdx = findBucketIdx(parseDateToIsoYmd(str(item.tanggal)));
+        if (bIdx >= 0) {
+          buckets[bIdx].newRegistrants += 1;
+        }
+      }
+    }
+
+    let lastActiveIdx = -1;
+    buckets.forEach((b, idx) => {
+      if (b.ctaContents > 0 || b.viewsCta > 0 || b.newRegistrants > 0) {
+        lastActiveIdx = idx;
+      }
+    });
+
+    weeklyTracker = buckets.map((b, idx) => ({
+      weekCode: b.code,
+      label: b.label,
+      period: idx === lastActiveIdx ? `${b.period} (Berjalan)` : b.period,
+      status:
+        idx === lastActiveIdx
+          ? 'active'
+          : b.ctaContents > 0 || b.viewsCta > 0 || b.newRegistrants > 0
+            ? 'completed'
+            : 'upcoming',
+      ctaContents: b.ctaContents,
+      viewsCta: b.viewsCta,
+      reachCta: b.reachCta,
+      profileVisits: b.profileVisits,
+      newRegistrants: b.newRegistrants,
+      targetRtrPct,
+    }));
+  } else {
+    weeklyTracker = fallback.preLaunch.weeklyTracker;
+  }
 
   const preLaunch: DashboardPayload['preLaunch'] = {
     preLaunchEventIso,
@@ -745,71 +989,7 @@ export function parseDashboardApiResponse(rawJson: unknown): {
     },
   };
 
-  // 4. Content Insights
-  const rawItems = Array.isArray(rawContent.items)
-    ? rawContent.items
-    : Array.isArray(rawContent.posts)
-      ? rawContent.posts
-      : null;
-
-  // Guard against empty strategy-definition rows (all 0 views/reach/interactions & empty dates)
-  const rawItemsHaveMetrics =
-    rawItems !== null &&
-    rawItems.some((item) => {
-      if (!isObject(item)) return false;
-      return (
-        num(item.views, 0) > 0 ||
-        num(item.reach, 0) > 0 ||
-        num(item.totalInteraction ?? item.interactions, 0) > 0 ||
-        str(item.date ?? item.tanggal, '').length > 0
-      );
-    });
-
-  if (rawItems && rawItems.length > 0 && !rawItemsHaveMetrics) {
-    dataNotes.contentFallbackReason = `Endpoint Apps Script saat ini mengembalikan ${rawItems.length} baris di "content.items" tanpa tanggal & dengan 0 views/reach (tampaknya membaca tab strategi/definisi kampanye, bukan tab log performa konten IG). Menampilkan data cadangan sementara agar grafik tidak nol.`;
-  }
-
-  const posts: ContentPost[] =
-    rawItems && rawItemsHaveMetrics
-      ? rawItems.map((item, idx) => {
-          const rec = isObject(item) ? item : {};
-          const idea = str(rec.idea);
-          const desc = str(rec.description);
-          const title = str(rec.title ?? rec.judul, idea || desc || `Konten #${idx + 1}`);
-          const viewsVal = num(rec.views, 0);
-          const interVal = num(rec.totalInteraction ?? rec.interactions, 0);
-          const rawErv = num(rec.ervPct ?? rec.erv, 0);
-          const ervPct =
-            rawErv > 0
-              ? pctFromFractionOrPct(rawErv, rawErv, rawErv > 0 && rawErv <= 1)
-              : viewsVal > 0
-                ? Number(((interVal / viewsVal) * 100).toFixed(2))
-                : 0;
-          return {
-            id: `IG-${str(rec.id ?? rec.rowIndex, String(idx + 1))}`,
-            date: str(rec.date ?? rec.tanggal, '-'),
-            title,
-            isPreLaunchCta: Boolean(rec.isPreLaunchCta ?? rec.isCTA),
-            format: normalizeFormat(rec.format),
-            account: normalizeAccount(rec.account),
-            campaign: normalizeCampaign(rec.campaignType ?? rec.campaign ?? rec.kategori),
-            views: viewsVal,
-            reach: num(rec.reach, 0),
-            nonFollowerPct: num(rec.nonFollowerViewPct ?? rec.nonFollowerPct, 0),
-            likes: num(rec.likes, 0),
-            comments: num(rec.comments, 0),
-            saves: num(rec.saves, 0),
-            shares: num(rec.shares, 0),
-            interactions: interVal,
-            ervPct,
-            profileVisits: num(rec.profileVisits ?? rec.profileVisit, 0),
-            follows: num(rec.follows, 0),
-            finding: str(rec.finding, '—'),
-            evaluation: str(rec.evaluation, '—'),
-            postUrl: str(rec.postUrl, 'https://instagram.com'),
-          };
-        })
-      : fallback.contentInsights.posts;
+  // 4. Content Insights (posts already parsed above to keep IG actuals & weekly tracker synced)
 
   const mediaPartners: MediaPartner[] = Array.isArray(rawContent.mediaPartners)
     ? rawContent.mediaPartners.map((mp, idx) => {
@@ -910,28 +1090,60 @@ export function parseDashboardApiResponse(rawJson: unknown): {
     dailyTrend = fallback.participantInsights.dailyTrend;
   }
 
-  // 5B. Time Sessions
-  const sessionDistribution =
-    Array.isArray(rawParticipants.timeSessions) && rawParticipants.timeSessions.length > 0
-      ? rawParticipants.timeSessions.map((ts) => {
-          const rec = isObject(ts) ? ts : {};
-          const rawLabel = str(rec.label, 'Malam');
-          const count = num(rec.count, 0);
-          const timeMatch = /\(([^)]+)\)/.exec(rawLabel);
-          const pctMatch = /\((\d+(?:[.,]\d+)?)%\)/.exec(str(rec.valueText));
-          const pct = pctMatch
-            ? Number(pctMatch[1].replace(',', '.'))
-            : totalRegistrants > 0
-              ? Number(((count / totalRegistrants) * 100).toFixed(1))
-              : 0;
-          return {
-            session: normalizeSessionName(rawLabel),
-            timeRange: timeMatch ? `${timeMatch[1]} WIB` : '-',
-            count,
-            pct,
-          };
-        })
-      : fallback.participantInsights.sessionDistribution;
+  // 5B. Time Sessions — aggregate live from `item.sesiWaktu` when `timeSessions` isn't pre-aggregated
+  const SESSION_RANGES: Record<'Malam' | 'Sore' | 'Siang' | 'Pagi', string> = {
+    Malam: '19.00–24.00 WIB',
+    Sore: '15.00–19.00 WIB',
+    Siang: '11.00–15.00 WIB',
+    Pagi: '05.00–11.00 WIB',
+  };
+  let sessionDistribution = fallback.participantInsights.sessionDistribution;
+  if (Array.isArray(rawParticipants.timeSessions) && rawParticipants.timeSessions.length > 0) {
+    sessionDistribution = rawParticipants.timeSessions.map((ts) => {
+      const rec = isObject(ts) ? ts : {};
+      const rawLabel = str(rec.label, 'Malam');
+      const count = num(rec.count, 0);
+      const timeMatch = /\(([^)]+)\)/.exec(rawLabel);
+      const pctMatch = /\((\d+(?:[.,]\d+)?)%\)/.exec(str(rec.valueText));
+      const pct = pctMatch
+        ? Number(pctMatch[1].replace(',', '.'))
+        : totalRegistrants > 0
+          ? Number(((count / totalRegistrants) * 100).toFixed(1))
+          : 0;
+      const session = normalizeSessionName(rawLabel);
+      return {
+        session,
+        timeRange: timeMatch ? `${timeMatch[1]} WIB` : SESSION_RANGES[session],
+        count,
+        pct,
+      };
+    });
+  } else if (
+    rawParticipantItems &&
+    rawParticipantItems.some((item) => str(item.sesiWaktu).length > 0)
+  ) {
+    const sCounts: Record<'Malam' | 'Sore' | 'Siang' | 'Pagi', number> = {
+      Malam: 0,
+      Pagi: 0,
+      Siang: 0,
+      Sore: 0,
+    };
+    for (const item of rawParticipantItems) {
+      const rawS = str(item.sesiWaktu);
+      if (!rawS) continue;
+      const key = normalizeSessionName(rawS);
+      sCounts[key] += 1;
+    }
+    const denom = Math.max(1, rawParticipantItems.length);
+    sessionDistribution = (['Malam', 'Pagi', 'Siang', 'Sore'] as const)
+      .map((session) => ({
+        session,
+        timeRange: SESSION_RANGES[session],
+        count: sCounts[session],
+        pct: Number(((sCounts[session] / denom) * 100).toFixed(1)),
+      }))
+      .sort((a, b) => b.count - a.count);
+  }
 
   // 5C. Age Profile
   let ageProfile = fallback.participantInsights.ageProfile;
@@ -972,8 +1184,8 @@ export function parseDashboardApiResponse(rawJson: unknown): {
       '≤ 14 tahun': 0,
       '15–17 tahun': 0,
       '18–22 tahun': 0,
-      '23–25 tahun': 0,
-      '≥ 26 tahun': 0,
+      '23–29 tahun': 0,
+      '30+ tahun': 0,
       'Belum Diisi': 0,
     };
     for (const item of rawParticipantItems) {
@@ -985,8 +1197,8 @@ export function parseDashboardApiResponse(rawJson: unknown): {
         if (a <= 14) bracketCounts['≤ 14 tahun'] += 1;
         else if (a <= 17) bracketCounts['15–17 tahun'] += 1;
         else if (a <= 22) bracketCounts['18–22 tahun'] += 1;
-        else if (a <= 25) bracketCounts['23–25 tahun'] += 1;
-        else bracketCounts['≥ 26 tahun'] += 1;
+        else if (a <= 29) bracketCounts['23–29 tahun'] += 1;
+        else bracketCounts['30+ tahun'] += 1;
       }
     }
     const denom = Math.max(1, rawParticipantItems.length);
@@ -1015,7 +1227,7 @@ export function parseDashboardApiResponse(rawJson: unknown): {
     };
   }
 
-  // 5D. Region Clusters & Top Cities
+  // 5D. Region Clusters & Top Cities — read `klasterWilayah` first!
   const CLUSTER_LABELS = new Set(['bandung raya', 'jawa barat non-bandung', 'luar jawa barat']);
   const isInstansiActuallyCluster =
     rawParticipantItems !== null &&
@@ -1043,7 +1255,7 @@ export function parseDashboardApiResponse(rawJson: unknown): {
     };
     for (const item of rawParticipantItems) {
       const rawCluster =
-        str(item.klaster ?? item.wilayah) ||
+        str(item.klasterWilayah ?? item.klaster ?? item.wilayah) ||
         (isInstansiActuallyCluster ? str(item.instansi) : '') ||
         str(item.kota, 'Bandung Raya');
       const key = normalizeClusterName(rawCluster);
@@ -1075,7 +1287,7 @@ export function parseDashboardApiResponse(rawJson: unknown): {
     for (const item of rawParticipantItems) {
       const city = str(item.kota, 'Lainnya');
       const cluster = normalizeClusterName(
-        str(item.klaster ?? item.wilayah) ||
+        str(item.klasterWilayah ?? item.klaster ?? item.wilayah) ||
           (isInstansiActuallyCluster ? str(item.instansi) : '') ||
           city
       );
@@ -1147,8 +1359,7 @@ export function parseDashboardApiResponse(rawJson: unknown): {
       let persisCount = 0;
       let umumCount = 0;
       for (const item of rawParticipantItems) {
-        const af = str(item.afiliasiPersis).toLowerCase();
-        if (af.includes('persis') || af.includes('ppi') || af === 'ya' || af === 'true') {
+        if (isPersisAffiliation(str(item.afiliasiPersis))) {
           persisCount += 1;
         } else {
           umumCount += 1;
@@ -1168,21 +1379,28 @@ export function parseDashboardApiResponse(rawJson: unknown): {
         },
       ];
     } else {
-      // Do NOT render contradictory demo counts (33+37=70) next to live 75 participants
       affiliationSplit = [];
     }
   }
 
+  const GENERIC_INSTITUTION_NAMES = new Set([
+    '-',
+    'belum diisi',
+    'sekolah',
+    'mahasiswa',
+    'pelajar',
+    'umum',
+    'lainnya',
+    'tidak ada',
+  ]);
   let topInstitutions = fallback.participantInsights.institutionBreakdown.topInstitutions;
   if (Array.isArray(rawParticipants.topInstitutions) && rawParticipants.topInstitutions.length > 0) {
     topInstitutions = rawParticipants.topInstitutions.map((inst) => {
       const rec = isObject(inst) ? inst : {};
-      const afStr = str(rec.affiliation, 'Umum').toLowerCase();
+      const afStr = str(rec.affiliation, 'Umum');
       return {
         name: str(rec.name, '-'),
-        affiliation: (afStr.includes('persis') || afStr.includes('ppi') ? 'PERSIS/PPI' : 'Umum') as
-          | 'PERSIS/PPI'
-          | 'Umum',
+        affiliation: (isPersisAffiliation(afStr) ? 'PERSIS/PPI' : 'Umum') as 'PERSIS/PPI' | 'Umum',
         count: num(rec.count, 0),
       };
     });
@@ -1191,27 +1409,37 @@ export function parseDashboardApiResponse(rawJson: unknown): {
       !isInstansiActuallyCluster ||
       rawParticipantItems.some((i) => str(i.sekolah ?? i.asalInstansi).length > 0);
     if (hasRealInstansiField) {
-      const instMap = new Map<string, { count: number; isPersis: boolean }>();
+      const instMap = new Map<
+        string,
+        { displayName: string; count: number; persisVotes: number; umumVotes: number }
+      >();
       for (const item of rawParticipantItems) {
-        const name = str(
+        const rawName = str(
           item.sekolah ?? item.asalInstansi ?? (!isInstansiActuallyCluster ? item.instansi : '')
-        );
-        if (!name || name === '-' || name.toLowerCase() === 'belum diisi') continue;
-        const low = `${name} ${str(item.afiliasiPersis)}`.toLowerCase();
-        const isPersis = low.includes('persis') || low.includes('ppi') || low.includes('staipi');
-        const prev = instMap.get(name);
-        instMap.set(name, { count: (prev?.count ?? 0) + 1, isPersis: prev?.isPersis || isPersis });
+        ).replace(/\s+/g, ' ');
+        const normKey = rawName.toLowerCase();
+        if (!normKey || GENERIC_INSTITUTION_NAMES.has(normKey)) continue;
+        const itemIsPersis =
+          isPersisAffiliation(rawName) || isPersisAffiliation(str(item.afiliasiPersis));
+        const prev = instMap.get(normKey);
+        instMap.set(normKey, {
+          displayName: prev?.displayName ?? rawName,
+          count: (prev?.count ?? 0) + 1,
+          persisVotes: (prev?.persisVotes ?? 0) + (itemIsPersis ? 1 : 0),
+          umumVotes: (prev?.umumVotes ?? 0) + (itemIsPersis ? 0 : 1),
+        });
       }
-      topInstitutions = [...instMap.entries()]
-        .sort((a, b) => b[1].count - a[1].count)
+      topInstitutions = [...instMap.values()]
+        .sort((a, b) => b.count - a.count)
         .slice(0, 7)
-        .map(([name, info]) => ({
-          name,
-          affiliation: (info.isPersis ? 'PERSIS/PPI' : 'Umum') as 'PERSIS/PPI' | 'Umum',
+        .map((info) => ({
+          name: info.displayName,
+          affiliation: (info.persisVotes >= info.umumVotes ? 'PERSIS/PPI' : 'Umum') as
+            | 'PERSIS/PPI'
+            | 'Umum',
           count: info.count,
         }));
     } else {
-      // Do NOT show fake demo schools when live Apps Script hasn't mapped school/campus names yet
       topInstitutions = [];
       dataNotes.institutionFallbackReason =
         'Kolom "instansi" & "afiliasiPersis" dari endpoint Apps Script saat ini berisi Klaster Wilayah dan Jenjang Pendidikan (bukan nama sekolah/kampus & status PERSIS). Perbaiki indeks kolom di skrip Apps Script agar Top Sekolah & Afiliasi PERSIS tampil otomatis dari sheet.';
@@ -1334,21 +1562,7 @@ export function parseDashboardApiResponse(rawJson: unknown): {
     auditItems = fallback.participantInsights.auditItems;
   }
 
-  const dailyRecommendations: AiDailyRecommendation[] =
-    Array.isArray(rawParticipants.aiInsights) && rawParticipants.aiInsights.length > 0
-      ? rawParticipants.aiInsights.map((ins, idx) => {
-          const rec = isObject(ins) ? ins : {};
-          return {
-            id: `ai-${idx + 1}`,
-            category: str(rec.topic, `Temuan ${idx + 1}`),
-            finding: str(rec.finding, '-'),
-            action: str(rec.recommendation, '-'),
-            priority: idx < 2 ? 'Tinggi' : 'Sedang',
-          };
-        })
-      : fallback.participantInsights.dailyRecommendations;
-
-  const persisAff = affiliationSplit.find((a) => a.label.toLowerCase().includes('persis'));
+  const persisAff = affiliationSplit.find((a) => isPersisAffiliation(a.label));
   const topSessionSorted = [...sessionDistribution].sort((a, b) => b.count - a.count);
   const peakText = str(pKpi.peakDayText, '');
   const peakMatch = /^([^(]+)\((\d+)/.exec(peakText);
@@ -1406,6 +1620,71 @@ export function parseDashboardApiResponse(rawJson: unknown): {
     topTrackedCh && topTrackedCh.pctOfTracked !== null
       ? `${topTrackedCh.channel} (${topTrackedCh.pctOfTracked.toFixed(1).replace('.', ',')}%)`
       : fallback.participantInsights.kpis.primaryChannelLabel;
+
+  const fmtIdInt = (v: number) => Math.round(v).toLocaleString('id-ID');
+  const fmtIdDec = (v: number, digits = 1) => v.toFixed(digits).replace('.', ',');
+
+  const dailyRecommendations: AiDailyRecommendation[] =
+    Array.isArray(rawParticipants.aiInsights) && rawParticipants.aiInsights.length > 0
+      ? rawParticipants.aiInsights.map((ins, idx) => {
+          const rec = isObject(ins) ? ins : {};
+          return {
+            id: `ai-${idx + 1}`,
+            category: str(rec.topic, `Temuan ${idx + 1}`),
+            finding: str(rec.finding, '-'),
+            action: str(rec.recommendation, '-'),
+            priority: idx < 2 ? 'Tinggi' : 'Sedang',
+          };
+        })
+      : rawParticipantItems && rawParticipantItems.length > 0
+        ? (() => {
+            const invalidEmailCount = Math.max(0, totalRegistrants - validEmailCount);
+            const missingAgeCount = auditItems.filter((a) => a.issueType === 'Usia Non-Angka').length;
+            const firstCluster = topClusterSorted[0];
+            const secondCluster = topClusterSorted[1];
+            const umumAff = affiliationSplit.find((a) => !isPersisAffiliation(a.label));
+            const firstSession = topSessionSorted[0];
+            const secondSession = topSessionSorted[1];
+            const topPostByViews = [...posts].sort((a, b) => b.views - a.views)[0];
+
+            return [
+              {
+                id: 'ai-live-1',
+                category: 'Konversi RTR & Kecepatan Pendaftar',
+                finding: `Terkumpul ${fmtIdInt(totalRegistrants)} dari target ${fmtIdInt(targetRegistrants)} pendaftar (${fmtIdDec((totalRegistrants / Math.max(1, targetRegistrants)) * 100, 1)}%) dari ${fmtIdInt(viewsCtaActual)} views CTA (${ctaContentsActual} konten), menghasilkan RTR aktual ${fmtIdDec(actualRtrPctLive, 3)}% vs target ${fmtIdDec(targetRtrPct, 2)}%.`,
+                action: `Kejar sisa ${fmtIdInt(remainingReg)} pendaftar (wajib ${fmtIdDec(requiredDailyRunRate, 1)}/hari selama ${daysRemaining} hari) dengan memperkuat CTA verbal & Link Sticker IG Story serta kanal ${topTrackedCh?.channel ?? 'Instagram'}${topTrackedCh?.pctOfTracked ? ` (${fmtIdDec(topTrackedCh.pctOfTracked, 1)}% responden terdata)` : ''}.`,
+                priority: actualRtrPctLive < targetRtrPct ? 'Tinggi' : 'Sedang',
+              },
+              {
+                id: 'ai-live-2',
+                category: 'Dominasi Wilayah & Komunitas',
+                finding: `${firstCluster ? `${firstCluster.cluster} menyumbang ${fmtIdDec(firstCluster.pct, 1)}% (${firstCluster.count} org)` : 'Bandung Raya mendominasi'}${secondCluster ? `, diikuti ${secondCluster.cluster} ${fmtIdDec(secondCluster.pct, 1)}% (${secondCluster.count} org)` : ''}. Komposisi afiliasi: ${persisAff ? `Jaringan PERSIS/PPI ${fmtIdDec(persisAff.pct, 1)}% (${persisAff.count} org)` : 'PERSIS/PPI terdata'}${umumAff ? ` vs Umum ${fmtIdDec(umumAff.pct, 1)}% (${umumAff.count} org)` : ''}.`,
+                action:
+                  'Aktifkan roadshow/grup WA sekolah & kampus di Bandung Raya serta Jawa Barat Non-Bandung (Garut, Sumedang, Cianjur) dengan paket pesan terpisah untuk jaringan PPI/PERSIS dan audiens kampus umum.',
+                priority: 'Tinggi',
+              },
+              {
+                id: 'ai-live-3',
+                category: 'Jam Puncak & Format Konten',
+                finding: `${firstSession ? `Sesi ${firstSession.session} mendominasi ${fmtIdDec(firstSession.pct, 1)}% (${firstSession.count} org)` : 'Jam malam mendominasi'}${secondSession ? `, disusul ${secondSession.session} ${fmtIdDec(secondSession.pct, 1)}% (${secondSession.count} org)` : ''}.${topPostByViews ? ` Konten teratas saat ini (${topPostByViews.format} · ${topPostByViews.account}) mencapai ${fmtIdInt(topPostByViews.views)} views (ERV ${fmtIdDec(topPostByViews.ervPct, 2)}%).` : ''}`,
+                action: `Jadwalkan rilis Reels CTA, repost IG Story bertautan form, dan broadcast WhatsApp pada jam ${firstSession?.timeRange ?? '18.00–23.59 WIB'}${secondSession ? ` serta ${secondSession.timeRange}` : ''} untuk memaksimalkan klik saat audiens paling aktif.`,
+                priority: 'Sedang',
+              },
+              {
+                id: 'ai-live-4',
+                category: 'Kualitas & Kebersihan Data Peserta',
+                finding: `Validitas email mencapai ${fmtIdDec(emailValidPct, 1)}% (${validEmailCount}/${totalRegistrants} valid, ${invalidEmailCount} bermasalah) dengan ${duplicateCount} entri duplikat${missingAgeCount > 0 ? ` dan ${missingAgeCount} entri usia kosong/non-angka` : ''}.`,
+                action:
+                  invalidEmailCount > 0 || duplicateCount > 0
+                    ? `Segera verifikasi ${invalidEmailCount} email bermasalah via WhatsApp dan bersihkan ${duplicateCount} entri duplikat sebelum pengiriman tiket/tautan Zoom Pre-Launch.`
+                    : missingAgeCount > 0
+                      ? `Pertahankan kualitas email 100% & 0 duplikat; lengkapi ${missingAgeCount} data usia kosong saat konfirmasi kehadiran WhatsApp H-3.`
+                      : 'Kualitas database peserta sangat bersih (email valid 100% dan 0 duplikat) — siap digunakan untuk blast pengingat H-7, H-3, dan H-1 Pre-Launch.',
+                priority: invalidEmailCount > 0 || duplicateCount > 0 ? 'Tinggi' : 'Sedang',
+              },
+            ];
+          })()
+        : fallback.participantInsights.dailyRecommendations;
 
   const participantInsights: DashboardPayload['participantInsights'] = {
     kpis: {

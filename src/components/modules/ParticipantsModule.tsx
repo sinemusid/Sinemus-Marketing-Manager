@@ -151,7 +151,7 @@ export function ParticipantsModule({
         <Panel>
           <SectionHeader
             title="1. Tren Registrasi Harian & Kumulatif (16 Nov–11 Des 2026)"
-            subtitle="Pendaftar harian, kurva aktual kumulatif, dan garis lintasan target 582"
+            subtitle={`Pendaftar harian, kurva aktual kumulatif, dan garis lintasan target ${formatNumber(data.preLaunch.targets.registrants)}`}
           />
           <div className="p-5">
             <div className="h-[250px] w-full">
@@ -213,7 +213,7 @@ export function ParticipantsModule({
                     yAxisId="right"
                     type="monotone"
                     dataKey="targetCumulative"
-                    name="Lintasan Target 582"
+                    name={`Lintasan Target ${formatNumber(data.preLaunch.targets.registrants)}`}
                     stroke="#94A3B8"
                     strokeDasharray="4 4"
                     strokeWidth={1.5}
@@ -684,6 +684,13 @@ export function ParticipantsModule({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0] bg-white">
+              {participantInsights.auditItems.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-6 text-center text-xs text-[#059669]">
+                    Seluruh data peserta bersih — tidak ada email bermasalah, duplikat, atau usia non-angka.
+                  </td>
+                </tr>
+              ) : null}
               {participantInsights.auditItems.map((item) => (
                 <tr key={item.id} className="hover:bg-[#F8FAFC]">
                   <td className="px-4 py-3 font-mono text-[11px] tabular-nums text-[#64748B] whitespace-nowrap">
